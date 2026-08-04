@@ -1,0 +1,35 @@
+# --- build output -------------------------------------------------------
+BUILD/
+build/
+bin/
+*.o
+*.d
+*.a
+*.elf
+*.map
+.*.o.cmd
+.*.cmd
+cache/
+
+# --- python -------------------------------------------------------------
+venv/
+.venv/
+env/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# --- captured data (regenerate with tools/capture_trial.sh) -------------
+camera_raw/
+*.npy
+*.hex.bak
+frames/
+
+# --- editor / os --------------------------------------------------------
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# --- host virtualenv (tools/setup.sh) -----------------------------------
+venv/

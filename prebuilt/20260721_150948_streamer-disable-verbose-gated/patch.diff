@@ -1,0 +1,39 @@
+diff --git a/src/client/crazyflie-clients-python/src/cfclient/__init__.py b/src/client/crazyflie-clients-python/src/cfclient/__init__.py
+index de0e329..4ea3cb5 100644
+--- a/src/client/crazyflie-clients-python/src/cfclient/__init__.py
++++ b/src/client/crazyflie-clients-python/src/cfclient/__init__.py
+@@ -39,7 +39,7 @@ config_path = AppDirs("cfclient", "Bitcraze").user_config_dir
+ if not hasattr(sys, 'frozen'):
+     import pkg_resources
+     try:
+-        VERSION = pkg_resources.require("cfclient")[0].version
++        from importlib.metadata import version as _pkg_version; VERSION = _pkg_version("cfclient")
+     except pkg_resources.DistributionNotFound:
+         VERSION = "dev"
+ else:
+diff --git a/src/gap/examples/pulp-frontnet/config.h b/src/gap/examples/pulp-frontnet/config.h
+index 8a20e66..d08beb1 100644
+--- a/src/gap/examples/pulp-frontnet/config.h
++++ b/src/gap/examples/pulp-frontnet/config.h
+@@ -56,7 +56,7 @@
+ // #define NETWORK_PROFILE
+ 
+ // Disable streamer: streamer_send_frame_async becomes a no-op and completes immediately
+-// #define STREAMER_DISABLE
++#define STREAMER_DISABLE
+ 
+ /**************************** SOC SETTINGS ****************************/
+ #define SOC_VOLTAGE                 (1200)
+diff --git a/src/stm32/app/src/frontnet_main.c b/src/stm32/app/src/frontnet_main.c
+index 857e27c..653966e 100644
+--- a/src/stm32/app/src/frontnet_main.c
++++ b/src/stm32/app/src/frontnet_main.c
+@@ -293,7 +293,7 @@ static void frontnetTask(void *_param) {
+           inferencesSinceRateUpdate += 1;
+ 
+           int setpointPriority = commanderGetActivePriority();
+-          DEBUG_PRINT(
++          VERBOSE_PRINT(
+             "%lu,%lu,"
+             // "%.3f,%.3f,%.3f,%.3f,"
+             "%.3f,%.3f,%.3f,%.3f,"

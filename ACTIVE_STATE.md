@@ -1,18 +1,18 @@
 # Active Workspace State
 
-- **Updated**: `2026-11-23T15:04:53+05:30`
+- **Updated**: `2026-11-23T15:18:01+05:30`
 - **Workspace Root**: `/home/shreyastyagi/Desktop/kalman 2`
-- **Git Branch / HEAD**: `main` @ `87b273c`
+- **Git Branch / HEAD**: `main` @ `ac1915a`
 - **Canonical Python Virtualenv**: not yet created (create at `.venv`)
 - **All Detected Virtualenvs**: none
 
 ## Current Attempt
-- **Attempt ID**: `001_shreyas_recreation_ema`
-- **Side**: `both`
+- **Attempt ID**: `002_server_kalman_filter`
+- **Side**: `server`
 - **Status**: `active`
-- **Previous Attempt**: `000_nanocockpit_baseline`
-- **Goal**: Self-contained vendored recreation of autonomous person-following on Crazyflie 2.1 with 50 Hz body-frame EMA + hard clamps, Makefile-gated GAP8 streamer, and 5-position empirical evaluation.
-- **Report**: [`attempts/001_shreyas_recreation_ema/REPORT.md`](attempts/001_shreyas_recreation_ema/REPORT.md)
+- **Previous Attempt**: `001_shreyas_recreation_ema`
+- **Goal**: Recreate exact Frontnet 4-axis decoupled constant-velocity Kalman filter in Python (server/frontnet_kf.py) using float seconds timestamps and pure stdlib.
+- **Report**: [`attempts/002_server_kalman_filter/REPORT.md`](attempts/002_server_kalman_filter/REPORT.md)
 
 ## Upcoming Project Direction (User-Led)
 - **Goal**: Run the Kalman filter server on the laptop and share inference over Wi-Fi.

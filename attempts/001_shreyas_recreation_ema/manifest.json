@@ -2,7 +2,7 @@
   "number": 1,
   "id": "001_shreyas_recreation_ema",
   "side": "both",
-  "status": "active",
+  "status": "archived",
   "prev_attempt": "000_nanocockpit_baseline",
   "created_at": "2026-11-18T23:52:00+05:30",
   "base_commit": "87b273c",
@@ -30,5 +30,7 @@
   "notes": [
     "Imported from https://github.com/ShreyasTyagi/Person-Tracking-On-Crazyflie (commit 87b273c, tagged attempt/001-shreyas-recreation-ema).",
     "Next project direction (user-led): run Kalman filter server on laptop and share inference over Wi-Fi."
-  ]
+  ],
+  "ended_at": "2026-11-23T15:18:01+05:30",
+  "end_commit": "ac1915a"
 }

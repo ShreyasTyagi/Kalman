@@ -8,7 +8,8 @@ Managed via `./ws` (`tools/ws.py`).
 | ID | Side | Status | Based On | Summary / Goal | Worked | Didn't Work |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | [`000_nanocockpit_baseline`](attempts/000_nanocockpit_baseline/REPORT.md) | `both` | `archived` | `—` | Upstream IDSIA NanoCockpit framework: onboard GAP8 INT8 PULP-Frontnet + 100 Hz STM32 odometry-frame 4-axis Kalman Filter + velocity feedforward + CPX Wi-Fi streamer. | Full multi-chip architecture (GAP8 stackless coroutines + DORY INT8 PULP-Frontnet + STM32 100 Hz odometry-frame KF + NINA ESP32 CPX SPI-to-Wi-Fi bridge).; 100 Hz STM32->GAP8 state forwarding (!STA/!RNG) with timestamped historical state lookup for ~33 ms pipeline delay compensation. | CPX Wi-Fi streamer left enabled by default in config.h collapses GAP8 inference rate to ~0.85 fps.; High maxHorizontalSpeed (4.8 m/s), velocity feedforward (k_lin = 1.0), and coupling target pose to noisy subject phi can cause aggressive setpoints without mocap/tuned KF. |
-| [`001_shreyas_recreation_ema`](attempts/001_shreyas_recreation_ema/REPORT.md) | `both` | `active` | `000_nanocockpit_baseline` | Self-contained vendored recreation of autonomous person-following on Crazyflie 2.1 with 50 Hz body-frame EMA + hard clamps, Makefile-gated GAP8 streamer, and 5-position empirical evaluation. | 30 fps onboard inference achieved with STREAM=0 (vs ~0.85 fps with STREAM=1).; Clamp-limited body-frame control (velMax=0.25 m/s, yawMax=25 deg/s, bearFloor=0.80 m) prevented stabilizer saturation. | Variance-based person detector failed under real lighting/camera noise (negative result validated with synced webcam + radio log).; consolePutchar flood in aideck.c starved the stabilizer loop and flipped the drone on takeoff. |
+| [`001_shreyas_recreation_ema`](attempts/001_shreyas_recreation_ema/REPORT.md) | `both` | `archived` | `000_nanocockpit_baseline` | Self-contained vendored recreation of autonomous person-following on Crazyflie 2.1 with 50 Hz body-frame EMA + hard clamps, Makefile-gated GAP8 streamer, and 5-position empirical evaluation. | 30 fps onboard inference achieved with STREAM=0 (vs ~0.85 fps with STREAM=1).; Clamp-limited body-frame control (velMax=0.25 m/s, yawMax=25 deg/s, bearFloor=0.80 m) prevented stabilizer saturation. | Variance-based person detector failed under real lighting/camera noise (negative result validated with synced webcam + radio log).; consolePutchar flood in aideck.c starved the stabilizer loop and flipped the drone on takeoff. |
+| [`002_server_kalman_filter`](attempts/002_server_kalman_filter/REPORT.md) | `server` | `active` | `001_shreyas_recreation_ema` | Recreate exact Frontnet 4-axis decoupled constant-velocity Kalman filter in Python (server/frontnet_kf.py) using float seconds timestamps and pure stdlib. | — | — |
 
 ## Detailed Attempt Log
 
@@ -25,7 +26,7 @@ Managed via `./ws` (`tools/ws.py`).
   - aideck.c forwards non-header UART1 bytes via consolePutchar(), risking stabilizer starvation when GAP8 prints verbose output.
 - **Report & Patch**: [`attempts/000_nanocockpit_baseline/REPORT.md`](attempts/000_nanocockpit_baseline/REPORT.md)
 
-### `001_shreyas_recreation_ema` (`both` · `active`)
+### `001_shreyas_recreation_ema` (`both` · `archived`)
 - **Goal**: Self-contained vendored recreation of autonomous person-following on Crazyflie 2.1 with 50 Hz body-frame EMA + hard clamps, Makefile-gated GAP8 streamer, and 5-position empirical evaluation.
 - **Diff vs. Previous (`000_nanocockpit_baseline`)**: Replaced NanoCockpit odom-frame KF + feedforward with 50 Hz body-frame EMA (alpha=0.30) + hard velocity/yaw clamps (0.25 m/s, 25 deg/s), pinned altitude to hoverZ=0.80 m, moved STREAM=0|1 into GAP8 Makefile, and added 5-position ground-truth vs FP32 evaluation (eval/).
   - STM32 app: replaced src/stm32/app/ (odom KF + feedforward) with src/stm32/examples/app_trackmin/src/tracking_min3d.c (body-frame EMA + hard clamps + 5-state FSM).
@@ -44,3 +45,12 @@ Managed via `./ws` (`tools/ws.py`).
   - make clean left stale .o/.d files behind, silently linking previous binaries.
   - Stock aideck.c is currently vendored without UART1 inference_stamped_callback invocation, so track.fresh stays 0 on this snapshot.
 - **Report & Patch**: [`attempts/001_shreyas_recreation_ema/REPORT.md`](attempts/001_shreyas_recreation_ema/REPORT.md)
+
+### `002_server_kalman_filter` (`server` · `active`)
+- **Goal**: Recreate exact Frontnet 4-axis decoupled constant-velocity Kalman filter in Python (server/frontnet_kf.py) using float seconds timestamps and pure stdlib.
+- **Diff vs. Previous (`001_shreyas_recreation_ema`)**: First server-side attempt: porting NanoCockpit frontnet_kf.h/.c verbatim to Python in server/frontnet_kf.py (float seconds timestamps, pure stdlib float).
+- **What Worked**:
+  - _None recorded yet._
+- **What Didn't Work**:
+  - _None recorded yet._
+- **Report & Patch**: [`attempts/002_server_kalman_filter/REPORT.md`](attempts/002_server_kalman_filter/REPORT.md)

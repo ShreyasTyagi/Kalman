@@ -1,0 +1,15 @@
+{
+  "number": 2,
+  "id": "002_server_kalman_filter",
+  "side": "server",
+  "status": "active",
+  "prev_attempt": "001_shreyas_recreation_ema",
+  "created_at": "2026-11-23T15:18:01+05:30",
+  "base_commit": "ac1915a",
+  "goal": "Recreate exact Frontnet 4-axis decoupled constant-velocity Kalman filter in Python (server/frontnet_kf.py) using float seconds timestamps and pure stdlib.",
+  "diff_summary": "First server-side attempt: porting NanoCockpit frontnet_kf.h/.c verbatim to Python in server/frontnet_kf.py (float seconds timestamps, pure stdlib float).",
+  "diff_notes": [],
+  "worked": [],
+  "failed": [],
+  "notes": []
+}

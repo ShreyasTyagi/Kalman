@@ -1,0 +1,27 @@
+{
+  "number": 0,
+  "id": "000_nanocockpit_baseline",
+  "side": "both",
+  "status": "archived",
+  "prev_attempt": null,
+  "created_at": "2026-11-18T23:52:00+05:30",
+  "ended_at": "2026-11-18T23:52:00+05:30",
+  "base_commit": "idsia-robotics/nanocockpit@741f12b",
+  "end_commit": "idsia-robotics/nanocockpit@741f12b",
+  "goal": "Upstream IDSIA NanoCockpit framework: onboard GAP8 INT8 PULP-Frontnet + 100 Hz STM32 odometry-frame 4-axis Kalman Filter + velocity feedforward + CPX Wi-Fi streamer.",
+  "diff_summary": "Initial upstream reference baseline (idsia-robotics/nanocockpit @ 741f12b).",
+  "diff_notes": [],
+  "worked": [
+    "Full multi-chip architecture (GAP8 stackless coroutines + DORY INT8 PULP-Frontnet + STM32 100 Hz odometry-frame KF + NINA ESP32 CPX SPI-to-Wi-Fi bridge).",
+    "100 Hz STM32->GAP8 state forwarding (!STA/!RNG) with timestamped historical state lookup for ~33 ms pipeline delay compensation.",
+    "Ground-altitude reference mode (GROUND_ALTITUDE_REF = 1.4 m) avoids using noisy z prediction for altitude control."
+  ],
+  "failed": [
+    "CPX Wi-Fi streamer left enabled by default in config.h collapses GAP8 inference rate to ~0.85 fps.",
+    "High maxHorizontalSpeed (4.8 m/s), velocity feedforward (k_lin = 1.0), and coupling target pose to noisy subject phi can cause aggressive setpoints without mocap/tuned KF.",
+    "aideck.c forwards non-header UART1 bytes via consolePutchar(), risking stabilizer starvation when GAP8 prints verbose output."
+  ],
+  "notes": [
+    "Upstream reference commit: idsia-robotics/nanocockpit @ 741f12b."
+  ]
+}

@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Block committing stray build outputs, object files, caches, or duplicate virtualenvs
+BAD_PATHS=$(git diff --cached --name-only | grep -E '(^|/)(BUILD|build|__pycache__|venv|\.venv|env)(/|$)|\.(o|d)$' || true)
+
+if [ -n "$BAD_PATHS" ]; then
+  echo "ERROR: pre-commit blocked forbidden build/virtualenv artifacts:" >&2
+  echo "$BAD_PATHS" >&2
+  exit 1
+fi

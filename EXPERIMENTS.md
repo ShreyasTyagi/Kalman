@@ -9,7 +9,7 @@ Managed via `./ws` (`tools/ws.py`).
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | [`000_nanocockpit_baseline`](attempts/000_nanocockpit_baseline/REPORT.md) | `both` | `archived` | `—` | Upstream IDSIA NanoCockpit framework: onboard GAP8 INT8 PULP-Frontnet + 100 Hz STM32 odometry-frame 4-axis Kalman Filter + velocity feedforward + CPX Wi-Fi streamer. | Full multi-chip architecture (GAP8 stackless coroutines + DORY INT8 PULP-Frontnet + STM32 100 Hz odometry-frame KF + NINA ESP32 CPX SPI-to-Wi-Fi bridge).; 100 Hz STM32->GAP8 state forwarding (!STA/!RNG) with timestamped historical state lookup for ~33 ms pipeline delay compensation. | CPX Wi-Fi streamer left enabled by default in config.h collapses GAP8 inference rate to ~0.85 fps.; High maxHorizontalSpeed (4.8 m/s), velocity feedforward (k_lin = 1.0), and coupling target pose to noisy subject phi can cause aggressive setpoints without mocap/tuned KF. |
 | [`001_shreyas_recreation_ema`](attempts/001_shreyas_recreation_ema/REPORT.md) | `both` | `archived` | `000_nanocockpit_baseline` | Self-contained vendored recreation of autonomous person-following on Crazyflie 2.1 with 50 Hz body-frame EMA + hard clamps, Makefile-gated GAP8 streamer, and 5-position empirical evaluation. | 30 fps onboard inference achieved with STREAM=0 (vs ~0.85 fps with STREAM=1).; Clamp-limited body-frame control (velMax=0.25 m/s, yawMax=25 deg/s, bearFloor=0.80 m) prevented stabilizer saturation. | Variance-based person detector failed under real lighting/camera noise (negative result validated with synced webcam + radio log).; consolePutchar flood in aideck.c starved the stabilizer loop and flipped the drone on takeoff. |
-| [`002_server_kalman_filter`](attempts/002_server_kalman_filter/REPORT.md) | `server` | `active` | `001_shreyas_recreation_ema` | Recreate exact Frontnet 4-axis decoupled constant-velocity Kalman filter in Python (server/frontnet_kf.py) using float seconds timestamps and pure stdlib. | — | — |
+| [`002_server_kalman_filter`](attempts/002_server_kalman_filter/REPORT.md) | `server` | `active` | `001_shreyas_recreation_ema` | Recreate exact Frontnet 4-axis decoupled constant-velocity Kalman filter in Python (server/frontnet_kf.py) using float seconds timestamps and pure stdlib. | [2026-11-23T15:19:27+05:30] Verified 1:1 math parity on step-0 init, 30 Hz constant-velocity convergence, +/-pi angle wrapping, and bypass_filter mode | — |
 
 ## Detailed Attempt Log
 
@@ -50,7 +50,7 @@ Managed via `./ws` (`tools/ws.py`).
 - **Goal**: Recreate exact Frontnet 4-axis decoupled constant-velocity Kalman filter in Python (server/frontnet_kf.py) using float seconds timestamps and pure stdlib.
 - **Diff vs. Previous (`001_shreyas_recreation_ema`)**: First server-side attempt: porting NanoCockpit frontnet_kf.h/.c verbatim to Python in server/frontnet_kf.py (float seconds timestamps, pure stdlib float).
 - **What Worked**:
-  - _None recorded yet._
+  - [2026-11-23T15:19:27+05:30] Verified 1:1 math parity on step-0 init, 30 Hz constant-velocity convergence, +/-pi angle wrapping, and bypass_filter mode
 - **What Didn't Work**:
   - _None recorded yet._
 - **Report & Patch**: [`attempts/002_server_kalman_filter/REPORT.md`](attempts/002_server_kalman_filter/REPORT.md)

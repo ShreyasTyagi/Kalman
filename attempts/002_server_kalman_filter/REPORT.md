@@ -14,7 +14,7 @@ Recreate exact Frontnet 4-axis decoupled constant-velocity Kalman filter in Pyth
 First server-side attempt: porting NanoCockpit frontnet_kf.h/.c verbatim to Python in server/frontnet_kf.py (float seconds timestamps, pure stdlib float).
 
 ## What Worked
-_Nothing logged yet._
+- [2026-11-23T15:19:27+05:30] Verified 1:1 math parity on step-0 init, 30 Hz constant-velocity convergence, +/-pi angle wrapping, and bypass_filter mode
 
 ## What Didn't Work / Issues Hit
 _Nothing logged yet._

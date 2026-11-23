@@ -9,7 +9,9 @@
   "goal": "Recreate exact Frontnet 4-axis decoupled constant-velocity Kalman filter in Python (server/frontnet_kf.py) using float seconds timestamps and pure stdlib.",
   "diff_summary": "First server-side attempt: porting NanoCockpit frontnet_kf.h/.c verbatim to Python in server/frontnet_kf.py (float seconds timestamps, pure stdlib float).",
   "diff_notes": [],
-  "worked": [],
+  "worked": [
+    "[2026-11-23T15:19:27+05:30] Verified 1:1 math parity on step-0 init, 30 Hz constant-velocity convergence, +/-pi angle wrapping, and bypass_filter mode"
+  ],
   "failed": [],
   "notes": []
 }

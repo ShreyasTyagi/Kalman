@@ -15,6 +15,7 @@ First server-side attempt: porting NanoCockpit frontnet_kf.h/.c verbatim to Pyth
 
 ## What Worked
 - [2026-11-23T15:19:27+05:30] Verified 1:1 math parity on step-0 init, 30 Hz constant-velocity convergence, +/-pi angle wrapping, and bypass_filter mode
+- [2026-11-25T19:05:12+05:30] Derived r_xx from Allan first-difference white-noise variance of GAP8 logs and scaled q_vv/p_vv for 30 Hz bounded relative motion; halved command jitter and velocity noise while preserving <6cm ramp lag
 
 ## What Didn't Work / Issues Hit
 _Nothing logged yet._

@@ -137,31 +137,38 @@ class FrontnetKf:
 
 
 def frontnet_kf_default_config() -> FrontnetKf:
+    # Theoretically tuned for 30 Hz body-frame (stationary-drone) tracking:
+    #   - r_xx from Allan / first-difference white-noise variance of GAP8 logs
+    #   - q_vv scaled for bounded indoor walking + clamped drone motion at 30 Hz
+    #   - p_vv initialized to realistic initial speed uncertainty to prevent frame-2 velocity spikes
+    # (Upstream NanoCockpit 48 Hz odom-frame defaults were:
+    #  x/y: r_xx=0.012, q_vv=16.0, p_vv=10.0; z: r_xx=0.024, q_vv=6.0, p_vv=10.0;
+    #  phi: r_xx=0.080, q_vv=16.0, p_vv=10.0)
     return FrontnetKf(
         bypass_filter=False,
         x=KfD1(
             angle=False,
-            r_xx=0.012,
-            q_vv=16.0,
-            state=KfD1State(p_xx=100.0, p_xv=0.0, p_vv=10.0),
+            r_xx=0.015,
+            q_vv=2.0,
+            state=KfD1State(p_xx=100.0, p_xv=0.0, p_vv=0.25),
         ),
         y=KfD1(
             angle=False,
-            r_xx=0.012,
-            q_vv=16.0,
-            state=KfD1State(p_xx=100.0, p_xv=0.0, p_vv=10.0),
+            r_xx=0.008,
+            q_vv=2.0,
+            state=KfD1State(p_xx=100.0, p_xv=0.0, p_vv=0.25),
         ),
         z=KfD1(
             angle=False,
-            r_xx=0.024,
-            q_vv=6.0,
-            state=KfD1State(p_xx=100.0, p_xv=0.0, p_vv=10.0),
+            r_xx=0.005,
+            q_vv=0.25,
+            state=KfD1State(p_xx=100.0, p_xv=0.0, p_vv=0.10),
         ),
         phi=KfD1(
             angle=True,
-            r_xx=0.080,
-            q_vv=16.0,
-            state=KfD1State(p_xx=10.0, p_xv=0.0, p_vv=10.0),
+            r_xx=0.025,
+            q_vv=1.5,
+            state=KfD1State(p_xx=10.0, p_xv=0.0, p_vv=0.50),
         ),
         last_update=None,
     )

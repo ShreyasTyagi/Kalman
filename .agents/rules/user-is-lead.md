@@ -17,5 +17,8 @@ trigger: always_on
 ## 3. Workspace, Environment, and Git Hygiene
 - **Single Virtual Environment**: Use only the canonical `.venv` at the workspace root (`/home/shreyastyagi/Desktop/kalman 2/.venv`). Never create duplicate `venv` or `.venv` folders.
 - **Multi-Attempt Management**: Track all from-scratch re-attempts on both the `aideck` and `server` sides via `./ws` (`tools/ws.py`), `attempts/`, `EXPERIMENTS.md`, and `ACTIVE_STATE.md`, recording what worked, what didn't work, and how each version differs from the previous one.
-- **Incremental Dual-Remote Commits**: Commit work incrementally as progress happens (not one giant commit at the end) so changes can be pushed cleanly to both `github` (personal GitHub) and `bitbucket` (lab Bitbucket).
+- **On User Command `"commit"`**: Whenever the user says `"commit"`, immediately:
+  1. Update the experiment log (`attempts/<active>/REPORT.md`, `EXPERIMENTS.md`, and `ACTIVE_STATE.md`) with what changed / worked / failed.
+  2. Create an incremental Git commit via `./ws checkpoint`.
+  3. Push to `github` (`./ws push --remote github`, or `--remote all` once `bitbucket` is configured).
 - **No Stray Build Artifacts**: Never commit `*.o`, `*.d`, `BUILD/`, `build/`, `__pycache__/`, or virtual environments.

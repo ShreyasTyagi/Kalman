@@ -2,7 +2,7 @@
   "number": 2,
   "id": "002_server_kalman_filter",
   "side": "server",
-  "status": "active",
+  "status": "archived",
   "prev_attempt": "001_shreyas_recreation_ema",
   "created_at": "2026-11-23T15:18:01+05:30",
   "base_commit": "ac1915a",
@@ -15,5 +15,7 @@
     "[2026-11-25T19:51:04+05:30] Built 8-slide widescreen PowerPoint deck covering KF visual measurement theory, FrontNet decoupled formulation, Python server implementation, 30 Hz Allan-variance tuning, and hardware/closed-loop evaluation"
   ],
   "failed": [],
-  "notes": []
+  "notes": [],
+  "ended_at": "2026-12-03T10:17:01+05:30",
+  "end_commit": "ca37c3c"
 }

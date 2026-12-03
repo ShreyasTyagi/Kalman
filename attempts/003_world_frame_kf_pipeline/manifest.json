@@ -1,0 +1,15 @@
+{
+  "number": 3,
+  "id": "003_world_frame_kf_pipeline",
+  "side": "both",
+  "status": "active",
+  "prev_attempt": "002_server_kalman_filter",
+  "created_at": "2026-12-03T10:17:01+05:30",
+  "base_commit": "ca37c3c",
+  "goal": "World-frame Frontnet KF pipeline: STM32 50 Hz !STA over UART1 -> GAP8 packages state+inference over Wi-Fi -> Server world-frame transform + Frontnet KF -> Crazyradio 16 B filtered pose back to STM32.",
+  "diff_summary": "Shifted from relative body-frame KF (002) to full world-frame Frontnet pipeline: STM32 sends 50 Hz !STA over UART1, GAP8 packages latest_state+inference over Wi-Fi, server computes exact Frontnet world-frame transform + default KF, and returns 16 B filtered pose (x, y, z, phi) over Crazyradio AppChannel.",
+  "diff_notes": [],
+  "worked": [],
+  "failed": [],
+  "notes": []
+}

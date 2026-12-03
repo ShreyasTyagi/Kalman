@@ -1,0 +1,715 @@
+diff --git a/.agents/rules/user-is-lead.md b/.agents/rules/user-is-lead.md
+index 839b706..1fcaddd 100644
+--- a/.agents/rules/user-is-lead.md
++++ b/.agents/rules/user-is-lead.md
+@@ -17,5 +17,8 @@ trigger: always_on
+ ## 3. Workspace, Environment, and Git Hygiene
+ - **Single Virtual Environment**: Use only the canonical `.venv` at the workspace root (`/home/shreyastyagi/Desktop/kalman 2/.venv`). Never create duplicate `venv` or `.venv` folders.
+ - **Multi-Attempt Management**: Track all from-scratch re-attempts on both the `aideck` and `server` sides via `./ws` (`tools/ws.py`), `attempts/`, `EXPERIMENTS.md`, and `ACTIVE_STATE.md`, recording what worked, what didn't work, and how each version differs from the previous one.
+-- **Incremental Dual-Remote Commits**: Commit work incrementally as progress happens (not one giant commit at the end) so changes can be pushed cleanly to both `github` (personal GitHub) and `bitbucket` (lab Bitbucket).
++- **On User Command `"commit"`**: Whenever the user says `"commit"`, immediately:
++  1. Update the experiment log (`attempts/<active>/REPORT.md`, `EXPERIMENTS.md`, and `ACTIVE_STATE.md`) with what changed / worked / failed.
++  2. Create an incremental Git commit via `./ws checkpoint`.
++  3. Push to `github` (`./ws push --remote github`, or `--remote all` once `bitbucket` is configured).
+ - **No Stray Build Artifacts**: Never commit `*.o`, `*.d`, `BUILD/`, `build/`, `__pycache__/`, or virtual environments.
+diff --git a/FrontNet_Kalman_Filter_Presentation.pptx b/FrontNet_Kalman_Filter_Presentation.pptx
+new file mode 100644
+index 0000000..e448992
+Binary files /dev/null and b/FrontNet_Kalman_Filter_Presentation.pptx differ
+diff --git a/docs/presentations/FrontNet_Kalman_Filter_Guide.tex b/docs/presentations/FrontNet_Kalman_Filter_Guide.tex
+new file mode 100644
+index 0000000..e72c5d0
+--- /dev/null
++++ b/docs/presentations/FrontNet_Kalman_Filter_Guide.tex
+@@ -0,0 +1,437 @@
++\documentclass[11pt,a4paper]{article}
++
++\usepackage[margin=0.85in]{geometry}
++\usepackage{amsmath,amssymb}
++\usepackage{booktabs}
++\usepackage{enumitem}
++\usepackage{xcolor}
++\usepackage{listings}
++\usepackage[most]{tcolorbox}
++\usepackage[colorlinks=true,linkcolor=blue!70!black,urlcolor=blue!70!black]{hyperref}
++
++% ---- Color Palette ----
++\definecolor{navy}{RGB}{15,23,42}
++\definecolor{accentblue}{RGB}{29,78,216}
++\definecolor{accentteal}{RGB}{5,150,105}
++\definecolor{slate}{RGB}{51,65,85}
++\definecolor{codebg}{RGB}{248,250,252}
++\definecolor{codeborder}{RGB}{203,213,225}
++\definecolor{codekw}{RGB}{29,78,216}
++\definecolor{codecm}{RGB}{100,116,139}
++\definecolor{codestr}{RGB}{5,150,105}
++
++% ---- Python Listings Style (pure ASCII safe for pdflatex) ----
++\lstdefinestyle{pythonstyle}{
++    language=Python,
++    backgroundcolor=\color{codebg},
++    frame=single,
++    rulecolor=\color{codeborder},
++    basicstyle=\ttfamily\footnotesize,
++    keywordstyle=\color{codekw}\bfseries,
++    commentstyle=\color{codecm}\itshape,
++    stringstyle=\color{codestr},
++    numbers=left,
++    numberstyle=\tiny\color{codecm},
++    numbersep=8pt,
++    showstringspaces=false,
++    breaklines=true,
++    tabsize=4,
++    xleftmargin=12pt,
++    framexleftmargin=8pt
++}
++\lstset{style=pythonstyle}
++
++% ---- Callout Boxes ----
++\newtcolorbox{keybox}[1]{
++    colback=blue!4!white,
++    colframe=accentblue!75!black,
++    fonttitle=\bfseries,
++    title=#1,
++    arc=3pt,
++    boxrule=0.8pt
++}
++
++\title{\textbf{Kalman Filtering for Vision-Based Person Tracking on Crazyflie 2.1}\\[4pt]
++\large Theory on Visual Measurements, FrontNet Formulation, 30\,Hz Tuning,\\
++and Complete Python Implementation (\texttt{server/frontnet\_kf.py})}
++\author{Shreyas Tyagi}
++\date{\today}
++
++\begin{document}
++\maketitle
++\tableofcontents
++\vspace{0.5em}
++\hrule
++\vspace{1em}
++
++% ============================================================================
++\section{How a Kalman Filter Works on Images (Mediated Perception)}
++% ============================================================================
++
++\subsection{Why Raw Pixels Are Not Filtered Directly}
++On the Crazyflie 2.1 with an AI-deck 1.1, the Himax HM01B0 camera captures a $162\times 162$ grayscale image, which is cropped to $160\times 160$, and the PULP-Frontnet CNN consumes the top $96$ rows ($I_k \in \mathbb{R}^{96\times 160} = 15{,}360$ pixels). A Kalman filter does \textbf{not} filter raw pixel intensities directly because:
++\begin{itemize}[leftmargin=1.4em]
++    \item \textbf{High dimensionality \& nonlinearity}: Pixel brightness varies nonlinearly with illumination, background clutter, occlusion, and perspective projection.
++    \item \textbf{Mediated perception}: A vision front-end (CNN) compresses each raw frame $I_k$ into a low-dimensional geometric observation vector $\mathbf{z}_k$:
++    \[
++        \mathbf{z}_k = h_{\mathrm{CNN}}(I_k) + \mathbf{e}_k = \begin{bmatrix} x_k & y_k & z_k & \phi_k \end{bmatrix}^\top
++    \]
++    where $x$ is forward distance [m], $y$ is lateral offset [m] (positive left), $z$ is vertical offset [m], and $\phi$ is relative human heading [rad].
++\end{itemize}
++
++Because a feedforward CNN is \textbf{stateless (memoryless)}, Frame $k$ has no knowledge of Frame $k-1$. Quantization and visual noise introduce frame-to-frame jitter and occasional large outliers (up to $1.53\,\text{m}$ in a single step in our stationary GAP8 logs). The Kalman filter operates recursively in this low-dimensional geometric state space to fuse physics-based motion predictions with noisy CNN observations.
++
++\subsection{Why a Kalman Filter Outperforms a Fixed-$\alpha$ EMA}
++An Exponential Moving Average ($x_F \leftarrow x_F + \alpha (x_{\text{meas}} - x_F)$) has two structural limitations:
++\begin{enumerate}[leftmargin=1.4em]
++    \item \textbf{No velocity state (permanent tracking lag)}: EMA assumes a stationary target. When a person walks steadily at $0.5\,\text{m/s}$, $\mathrm{EMA}(0.30)$ permanently lags behind by $11.7\,\text{cm}$ (and lowering $\alpha$ to $0.15$ doubles the lag to $>23\,\text{cm}$). A constant-velocity Kalman filter estimates velocity $v_k$, driving steady-state ramp lag to $0\,\text{cm}$.
++    \item \textbf{Blind to variable $\Delta t$ over Wi-Fi}: Networked frame arrivals have uneven intervals $\Delta t = t_k - t_{k-1}$. The Kalman filter scales both motion propagation and prediction covariance automatically with $\Delta t$.
++\end{enumerate}
++
++% ============================================================================
++\section{Mathematical Formulation, Equations \& Noise Assumptions}
++% ============================================================================
++
++\subsection{General Linear-Gaussian State-Space Model}
++A discrete-time linear Kalman filter models a latent physical state $\mathbf{x}_k$ and a noisy measurement $\mathbf{z}_k$ as:
++\begin{align}
++    \mathbf{x}_k &= \mathbf{F}_k \mathbf{x}_{k-1} + \mathbf{w}_k, & \mathbf{w}_k &\sim \mathcal{N}(\mathbf{0}, \mathbf{Q}_k) \\
++    \mathbf{z}_k &= \mathbf{H} \mathbf{x}_k + \mathbf{e}_k, & \mathbf{e}_k &\sim \mathcal{N}(\mathbf{0}, \mathbf{R})
++\end{align}
++
++\paragraph{Predict Step (Time Update across $\Delta t$).}
++Before observing $\mathbf{z}_k$, the prior mean and covariance are propagated forward:
++\begin{align}
++    \hat{\mathbf{x}}_{k|k-1} &= \mathbf{F}_k \hat{\mathbf{x}}_{k-1|k-1} \\
++    \mathbf{P}_{k|k-1} &= \mathbf{F}_k \mathbf{P}_{k-1|k-1} \mathbf{F}_k^\top + \mathbf{Q}_k
++\end{align}
++Uncertainty $\mathbf{P}$ \emph{always grows} during prediction because unmodeled accelerations $\mathbf{w}_k$ may occur over $\Delta t$.
++
++\paragraph{Update Step (Measurement Fusion).}
++When $\mathbf{z}_k$ arrives, we compute the innovation (residual) $\tilde{\mathbf{y}}_k$, innovation covariance $\mathbf{S}_k$, optimal Kalman gain $\mathbf{K}_k$, and posterior belief:
++\begin{align}
++    \tilde{\mathbf{y}}_k &= \mathbf{z}_k - \mathbf{H}\hat{\mathbf{x}}_{k|k-1} \\
++    \mathbf{S}_k &= \mathbf{H}\mathbf{P}_{k|k-1}\mathbf{H}^\top + \mathbf{R} \\
++    \mathbf{K}_k &= \mathbf{P}_{k|k-1}\mathbf{H}^\top \mathbf{S}_k^{-1} \\
++    \hat{\mathbf{x}}_{k|k} &= \hat{\mathbf{x}}_{k|k-1} + \mathbf{K}_k \tilde{\mathbf{y}}_k \\
++    \mathbf{P}_{k|k} &= (\mathbf{I} - \mathbf{K}_k \mathbf{H})\mathbf{P}_{k|k-1}
++\end{align}
++Uncertainty $\mathbf{P}$ \emph{always shrinks} after incorporating a new measurement.
++
++\subsection{Unrolled 1D Constant-Velocity Equations (Per Axis)}
++For a single axis with state $\mathbf{x}_k = [p_k,\; v_k]^\top$, symmetric covariance $\mathbf{P} = \begin{bmatrix} p_{xx} & p_{xv} \\ p_{xv} & p_{vv} \end{bmatrix}$, and matrices
++\[
++    \mathbf{F}_k = \begin{bmatrix} 1 & \Delta t \\ 0 & 1 \end{bmatrix}, \qquad
++    \mathbf{H} = \begin{bmatrix} 1 & 0 \end{bmatrix}, \qquad
++    \mathbf{Q}_k = \begin{bmatrix} 0 & 0 \\ 0 & q_{vv}\Delta t^2 \end{bmatrix}, \qquad
++    \mathbf{R} = [r_{xx}],
++\]
++the matrix equations unroll into exact scalar operations with \textbf{no matrix inversion}:
++
++\paragraph{Predict (superscript $-$ denotes prior):}
++\begin{align}
++    x^- &= x + v\,\Delta t, & v^- &= v \\
++    p_{xx}^- &= p_{xx} + 2\,p_{xv}\,\Delta t + p_{vv}\,\Delta t^2 \\
++    p_{xv}^- &= p_{xv} + p_{vv}\,\Delta t \\
++    p_{vv}^- &= p_{vv} + q_{vv}\,\Delta t^2
++\end{align}
++
++\paragraph{Update (given scalar CNN measurement $x_{\text{new}}$):}
++\begin{align}
++    y &= x_{\text{new}} - x^-, \qquad s = r_{xx} + p_{xx}^- \\
++    K_x &= \frac{p_{xx}^-}{s}, \qquad K_v = \frac{p_{xv}^-}{s} \\
++    x_{\text{post}} &= x^- + K_x\,y, \qquad v_{\text{post}} = v^- + K_v\,y \\
++    p_{xx,\text{post}} &= p_{xx}^- - K_x\,p_{xx}^-, \qquad p_{xv,\text{post}} = p_{xv}^- - K_x\,p_{xv}^-, \qquad p_{vv,\text{post}} = p_{vv}^- - K_v\,p_{xv}^-
++\end{align}
++
++\begin{keybox}{How Velocity Is Estimated Without a Velocity Sensor}
++Even though $\mathbf{H} = [1,\, 0]$ observes only position, the predict equation $p_{xv}^- = p_{xv} + p_{vv}\Delta t$ builds positive cross-covariance between position and velocity errors. Consequently, $K_v = p_{xv}^- / (r_{xx} + p_{xx}^-) > 0$, so each position residual $y$ updates both $x$ and $v$ simultaneously.
++\end{keybox}
++
++\subsection{Core Statistical \& Noise Assumptions}
++Under the following five assumptions, the Kalman filter is the provably optimal Minimum Mean Square Error (MMSE) estimator:
++\begin{enumerate}[leftmargin=1.4em]
++    \item \textbf{Linear Markov dynamics and observation}: $\mathbf{F}_k$ and $\mathbf{H}$ are linear.
++    \item \textbf{Zero-mean Gaussian process noise}: $\mathbf{w}_k \sim \mathcal{N}(\mathbf{0}, \mathbf{Q}_k)$ models unmodeled accelerations.
++    \item \textbf{Zero-mean Gaussian measurement noise}: $\mathbf{e}_k \sim \mathcal{N}(\mathbf{0}, \mathbf{R})$ models per-frame CNN error.
++    \item \textbf{White and mutually uncorrelated}: $\mathbb{E}[\mathbf{w}_i\mathbf{w}_j^\top] = \mathbf{0}$, $\mathbb{E}[\mathbf{e}_i\mathbf{e}_j^\top] = \mathbf{0}$ ($i \neq j$), and $\mathbb{E}[\mathbf{w}_i\mathbf{e}_j^\top] = \mathbf{0}$.
++    \item \textbf{Gaussian prior}: $\mathbf{x}_0 \sim \mathcal{N}(\hat{\mathbf{x}}_{0|0}, \mathbf{P}_{0|0})$.
++\end{enumerate}
++\emph{Real-world vision caveats:} CNN pose errors are anisotropic (depth $x$ is noisier than lateral $y$), increase with range, and occasionally produce heavy-tailed spikes under motion blur or partial occlusion.
++
++\subsection{Concrete 3-Frame Numerical Walkthrough ($x$-axis at 30\,Hz)}
++Using our 30\,Hz tuned parameters ($r_{xx} = 0.015$, $q_{vv} = 2.0$, initial $p_{xx} = 100.0$, $p_{xv} = 0.0$, $p_{vv} = 0.25$):
++\begin{itemize}[leftmargin=1.4em]
++    \item \textbf{Frame 1 ($t=0.000\,\text{s}$, $x_{\text{new}} = 2.00\,\text{m}$)}: $\Delta t = 0$, so $K_x = \frac{100}{100.015} = 0.99985$, $K_v = 0$. The filter snaps immediately to $x = 2.00\,\text{m}$, $v = 0\,\text{m/s}$, and $p_{xx}$ collapses from $100.0 \to 0.015$.
++    \item \textbf{Frame 2 ($t=0.033\,\text{s}$, $x_{\text{new}} = 2.02\,\text{m}$)}: Predict yields $p_{xv}^- = 0.25 \times 0.033 = 0.0083$ and $p_{xx}^- \approx 0.0153$, giving $K_x \approx 0.50$ and $K_v \approx 0.27\,\text{s}^{-1}$, smoothly updating both $x$ and $v$.
++    \item \textbf{Steady State (30\,Hz)}: Gains converge to $K_x = 0.148$ and $K_v = 0.36\,\text{s}^{-1}$, rejecting $85\%$ of a single-frame $+1.0\,\text{m}$ CNN glitch ($+0.15\,\text{m}$ residual).
++\end{itemize}
++
++% ============================================================================
++\section{How the FrontNet / PULP-Frontnet Papers Use These Equations}
++% ============================================================================
++
++In the IDSIA literature (Mantegazza et al., ICRA 2019; Palossi et al., IEEE IoT-J 2021; Cereda et al., NanoCockpit, IEEE RAP 2026), the Kalman filter is embedded in a three-stage onboard STM32 pipeline:
++\begin{enumerate}[leftmargin=1.4em]
++    \item \textbf{Latency-Compensated Body $\to$ World (\texttt{cf/odom}) Transform}: The STM32 buffers its own odometry state at $100\,\text{Hz}$. When an inference stamped with capture time $t_n$ arrives ($\sim 33\,\text{ms}$ later), the historical drone pose $(x_d, y_d, z_d, \psi_d)$ at $t_n$ is dequeued and used to project the body-frame CNN prediction into world odometry coordinates:
++    \begin{align}
++        x_{\text{sub}} &= x_d + x_{\text{inf}}\cos\psi_d - y_{\text{inf}}\sin\psi_d, &
++        y_{\text{sub}} &= y_d + x_{\text{inf}}\sin\psi_d + y_{\text{inf}}\cos\psi_d \\
++        z_{\text{sub}} &= z_d + z_{\text{inf}}, &
++        \psi_{\text{sub}} &= \psi_d + \phi_{\text{inf}} + \pi
++    \end{align}
++    Adding $+\pi$ converts FrontNet's convention ($\phi_{\text{inf}} = 0$ when the subject faces the camera) into a standard heading vector.
++    \item \textbf{Diagonal Decoupling ($8\times 8 \to 4 \times 2\times 2$)}: Assuming constant, isotropic, diagonal $\mathbf{Q}$ and $\mathbf{R}$ decouples the 8-state filter into four independent 1D constant-velocity filters (\texttt{kf.x}, \texttt{kf.y}, \texttt{kf.z}, \texttt{kf.phi}), executing in $<10\,\mu\text{s}$ on an STM32F4. For $\phi \in S^1$, the innovation $y_\phi = \phi_{\text{new}} - \phi^-$ is wrapped into $[-\pi, \pi]$ via \texttt{fmod} before the state update.
++    \item \textbf{Target Pose \& Feedforward Control}: A target point is placed $1.5\,\text{m}$ in front of the subject along $\hat{\psi}_{\text{sub}}$, and the KF velocity $\hat{\mathbf{v}}_{\text{sub}}$ is used directly as velocity feedforward at $100\,\text{Hz}$.
++\end{enumerate}
++
++% ============================================================================
++\section{Application in Our Project: Body-Frame Wi-Fi Server, 30\,Hz Tuning \& Evaluation}
++% ============================================================================
++
++\subsection{Architectural Shift: Body-Frame (Stationary-Drone) KF Over Wi-Fi}
++In our laptop-server architecture, the AI-deck's NINA ESP32 bridges \texttt{GAP8 <=> Laptop} over Wi-Fi only (no direct STM32 world-odometry route), and dead-reckoned optical-flow world coordinates accumulate drift. Because person-following requires only relative geometry and our controller enforces strict safety clamps (\texttt{velMax = 0.25\,m/s}, \texttt{yawMax = 25\,deg/s}), feeding body-frame $(x, y, z, \phi)$ directly into our 4 decoupled KFs estimates smoothed relative pose and closing velocity ($v_{\text{person}} - v_{\text{drone}}$) with zero odometry drift.
++
++\subsection{Noise Identification \& Theoretical 30\,Hz Tuning}
++Our captured GAP8 logs (\texttt{eval/logs/*.csv}, 2{,}087 frames across 4 tape-measured positions) were logged over Crazyradio at $10\,\text{Hz}$ ($\Delta t = 100\,\text{ms}$). Replaying $100\,\text{ms}$ timestamps into $q_{vv}\Delta t^2$ inflates process noise by $9\times$ compared to $30\,\text{Hz}$ ($\Delta t = 33.3\,\text{ms}$). Furthermore, total sample variance mixes slow human posture sway with CNN noise.
++
++To isolate true rate-independent per-frame white CNN noise, we computed the \textbf{Allan first-difference variance}:
++\[
++    \sigma_{\text{white}}^2 = \frac{1}{2}\operatorname{Var}(z_k - z_{k-1})
++\]
++which revealed $\sigma_x \approx 0.10\,\text{m}$ (depth), $\sigma_y \approx 0.068\,\text{m}$ (lateral, $\sim 2\times$ cleaner than depth), $\sigma_z \approx 0.022\,\text{m}$, and $\sigma_\phi \approx 0.09\,\text{rad}$. Scaling $q_{vv}$ for bounded $30\,\text{Hz}$ indoor motion ($<1.7\,\text{cm/frame}$) and reducing initial $p_{vv,0}$ from $10.0 \to 0.25$ (eliminating Frame-2 startup velocity spikes) yields Table~\ref{tab:tuning}.
++
++\begin{table}[h]
++\centering
++\caption{Stock NanoCockpit Parameters vs. Theoretically Tuned 30\,Hz Body-Frame Parameters.}
++\label{tab:tuning}
++\small
++\begin{tabular}{@{}lcccc@{}}
++\toprule
++\textbf{Axis} & \textbf{Stock ($r_{xx}, q_{vv}, p_{vv,0}$)} & \textbf{Tuned 30\,Hz ($r_{xx}, q_{vv}, p_{vv,0}$)} & \textbf{30\,Hz Gains ($K_x, K_v$)} & \textbf{Out. White Std} \\
++\midrule
++$x$ (depth)   & $0.012,\; 16.0,\; 10.0$ & $\mathbf{0.015,\; 2.00,\; 0.25}$ & $0.148,\; 0.36$ & $3.5\,\text{cm}$ ($35\%$) \\
++$y$ (lateral) & $0.012,\; 16.0,\; 10.0$ & $\mathbf{0.008,\; 2.00,\; 0.25}$ & $0.171,\; 0.48$ & $2.6\,\text{cm}$ ($37\%$) \\
++$z$ (height)  & $0.024,\; 6.00,\; 10.0$ & $\mathbf{0.005,\; 0.25,\; 0.10}$ & $0.118,\; 0.22$ & $0.8\,\text{cm}$ ($31\%$) \\
++$\phi$ (yaw)  & $0.080,\; 16.0,\; 10.0$ & $\mathbf{0.025,\; 1.50,\; 0.50}$ & $0.123,\; 0.24$ & $0.031\,\text{rad}$ ($1.8^\circ$) \\
++\bottomrule
++\end{tabular}
++\end{table}
++
++\subsection{Evaluation Summary (Hardware Logs \& Closed-Loop 30\,Hz Simulation)}
++Table~\ref{tab:eval} summarizes the verified performance across our analytical unit checks, 2{,}087 real GAP8 hardware frames, and closed-loop 30\,Hz approach/yaw and walk/reverse simulations with injected CNN spikes.
++
++\begin{table}[h]
++\centering
++\caption{30\,Hz Quantitative Evaluation: EMA(0.30) vs. Stock KF vs. Tuned 30\,Hz KF.}
++\label{tab:eval}
++\small
++\begin{tabular}{@{}lccc@{}}
++\toprule
++\textbf{Evaluation Metric (at 30\,Hz)} & \textbf{EMA ($\alpha=0.30$)} & \textbf{Stock KF ($q_{vv}=16$)} & \textbf{Tuned 30\,Hz KF} \\
++\midrule
++Position white-noise std ($x$ / $y$) & $41\%$ of raw & $45\%$ ($4.5$ / $3.2\,\text{cm}$) & $\mathbf{35\%\ (3.5\ /\ 2.6\,\text{cm})}$ \\
++Single-frame $+1.0\,\text{m}$ CNN glitch & $+0.30\,\text{m}$ & $+0.25\,\text{m}$ & $\mathbf{+0.15\,\text{m}\ (85\%\text{ rejected})}$ \\
++Spurious velocity std at rest ($\hat{v}_x$) & --- & $0.165\,\text{m/s}$ (F2: $0.25$) & $\mathbf{0.070\,\text{m/s}\ (\text{F2: }0.01)}$ \\
++$0.5\,\text{m/s}$ walk ramp lag & $11.7\,\text{cm}$ (permanent) & $3.3\,\text{cm} \to 0\,\text{cm}$ & $\mathbf{6.2\,\text{cm} \to 0\,\text{cm}}$ \\
++Closed-loop cmd chatter ($\Delta v_x$ / $\Delta\dot{\psi}$) & $0.0171\,\text{m/s}$ / $0.371^\circ/\text{s}$ & $0.0143$ / $0.299^\circ/\text{s}$ & $\mathbf{0.0087\ /\ 0.203^\circ/\text{s}\ (-50\%)}$ \\
++\bottomrule
++\end{tabular}
++\end{table}
++
++% ============================================================================
++\section{Complete Python Implementation (\texttt{server/frontnet\_kf.py})}
++% ============================================================================
++
++The entire filter is implemented in pure Python standard library (\texttt{dataclasses}, \texttt{math}, \texttt{typing}) with zero external dependencies and float-second timestamps.
++
++\subsection{Block 1 \& 2: Data Types, Circular Angle Wrapping \& Bypass Helper}
++\begin{lstlisting}[firstnumber=14]
++from __future__ import annotations
++
++from dataclasses import dataclass, field
++import math
++from typing import Optional
++
++
++@dataclass
++class Point:
++    timestamp: float = 0.0  # [s]
++    x: float = 0.0          # [m]
++    y: float = 0.0          # [m]
++    z: float = 0.0          # [m]
++
++
++@dataclass
++class Velocity:
++    timestamp: float = 0.0  # [s]
++    x: float = 0.0          # [m/s]
++    y: float = 0.0          # [m/s]
++    z: float = 0.0          # [m/s]
++
++
++@dataclass
++class Attitude:
++    timestamp: float = 0.0  # [s]
++    roll: float = 0.0       # [rad] or [rad/s]
++    pitch: float = 0.0      # [rad] or [rad/s]
++    yaw: float = 0.0        # [rad] or [rad/s]
++
++
++@dataclass
++class Pose:
++    position: Point = field(default_factory=Point)
++    attitude: Attitude = field(default_factory=Attitude)
++
++
++@dataclass
++class Twist:
++    linear: Velocity = field(default_factory=Velocity)
++    angular: Attitude = field(default_factory=Attitude)
++
++
++@dataclass
++class Odometry:
++    pose: Pose = field(default_factory=Pose)
++    twist: Twist = field(default_factory=Twist)
++
++
++def normalize_angle(alpha: float) -> float:
++    # Matches C fmodf + shift into [-pi, pi] for S^1 circular innovation
++    alpha = math.fmod(alpha, 2.0 * math.pi)
++    if alpha > math.pi:
++        alpha -= 2.0 * math.pi
++    elif alpha < -math.pi:
++        alpha += 2.0 * math.pi
++    return alpha
++
++
++def set_odom_from_pose(pose: Pose) -> Odometry:
++    return Odometry(
++        pose=Pose(
++            position=Point(pose.position.timestamp, pose.position.x,
++                           pose.position.y, pose.position.z),
++            attitude=Attitude(pose.attitude.timestamp, pose.attitude.roll,
++                              pose.attitude.pitch, pose.attitude.yaw),
++        ),
++        twist=Twist(
++            linear=Velocity(0.0, 0.0, 0.0, 0.0),
++            angular=Attitude(0.0, 0.0, 0.0, 0.0),
++        ),
++    )
++\end{lstlisting}
++
++\subsection{Block 3 \& 4: Filter State Structs \& Tuned 30\,Hz Default Config}
++\begin{lstlisting}[firstnumber=97]
++@dataclass
++class KfD1State:
++    x: float = 0.0     # Position [m] or angle [rad]
++    v: float = 0.0     # Velocity [m/s] or angular rate [rad/s]
++    p_xx: float = 0.0  # Position variance P[0,0]
++    p_vv: float = 0.0  # Velocity variance P[1,1]
++    p_xv: float = 0.0  # Position-velocity cross-covariance P[0,1]
++
++
++@dataclass
++class KfD1:
++    angle: bool        # True for phi (wraps innovation to [-pi, pi])
++    r_xx: float        # Measurement noise variance R
++    q_vv: float        # Process acceleration noise variance Q
++    state: KfD1State = field(default_factory=KfD1State)
++
++
++@dataclass
++class FrontnetKf:
++    x: KfD1
++    y: KfD1
++    z: KfD1
++    phi: KfD1
++    bypass_filter: bool = False
++    last_update: Optional[float] = None
++
++
++def frontnet_kf_default_config() -> FrontnetKf:
++    return FrontnetKf(
++        bypass_filter=False,
++        x=KfD1(angle=False, r_xx=0.015, q_vv=2.0,
++               state=KfD1State(p_xx=100.0, p_xv=0.0, p_vv=0.25)),
++        y=KfD1(angle=False, r_xx=0.008, q_vv=2.0,
++               state=KfD1State(p_xx=100.0, p_xv=0.0, p_vv=0.25)),
++        z=KfD1(angle=False, r_xx=0.005, q_vv=0.25,
++               state=KfD1State(p_xx=100.0, p_xv=0.0, p_vv=0.10)),
++        phi=KfD1(angle=True, r_xx=0.025, q_vv=1.5,
++                 state=KfD1State(p_xx=10.0, p_xv=0.0, p_vv=0.50)),
++        last_update=None,
++    )
++\end{lstlisting}
++
++\subsection{Block 5 \& 6: Core 1D Update (\texttt{\_kf\_d1\_update}) \& 4-Axis Entry Point}
++\begin{lstlisting}[firstnumber=177]
++def _kf_d1_update(kf: KfD1, x_new: float, dt: float) -> None:
++    # 1. Predict step (prior mean and covariance)
++    q_vv = kf.q_vv * (dt * dt)
++
++    x_ = kf.state.x + kf.state.v * dt
++    v_ = kf.state.v
++    p_xx_ = kf.state.p_xx + 2.0 * kf.state.p_xv * dt + kf.state.p_vv * (dt * dt)
++    p_xv_ = kf.state.p_xv + kf.state.p_vv * dt
++    p_vv_ = kf.state.p_vv + q_vv
++
++    # 2. Innovation & scalar innovation variance
++    y = x_new - x_
++    s = kf.r_xx + p_xx_
++
++    if kf.angle:
++        y = normalize_angle(y)
++
++    # 3. Posterior update (Kx = p_xx_ / s, Kv = p_xv_ / s)
++    kf.state.x = x_ + y * p_xx_ / s
++    kf.state.v = v_ + y * p_xv_ / s
++    kf.state.p_xx = p_xx_ - p_xx_ * p_xx_ / s
++    kf.state.p_xv = p_xv_ - p_xx_ * p_xv_ / s
++    kf.state.p_vv = p_vv_ - p_xv_ * p_xv_ / s
++
++
++def frontnet_kf_update(kf: FrontnetKf, subject_pose: Pose) -> Odometry:
++    if kf.bypass_filter:
++        return set_odom_from_pose(subject_pose)
++
++    timestamp = subject_pose.position.timestamp
++    dt = 0.0
++    if kf.last_update is not None:
++        dt = timestamp - kf.last_update
++
++    _kf_d1_update(kf.x,   subject_pose.position.x,   dt)
++    _kf_d1_update(kf.y,   subject_pose.position.y,   dt)
++    _kf_d1_update(kf.z,   subject_pose.position.z,   dt)
++    _kf_d1_update(kf.phi, subject_pose.attitude.yaw, dt)
++
++    kf.last_update = timestamp
++
++    return Odometry(
++        pose=Pose(
++            position=Point(timestamp, kf.x.state.x, kf.y.state.x, kf.z.state.x),
++            attitude=Attitude(timestamp, 0.0, 0.0, kf.phi.state.x),
++        ),
++        twist=Twist(
++            linear=Velocity(timestamp, kf.x.state.v, kf.y.state.v, kf.z.state.v),
++            angular=Attitude(timestamp, 0.0, 0.0, kf.phi.state.v),
++        ),
++    )
++\end{lstlisting}
++
++\subsection{Server-Side Usage Example (6 Lines)}
++\begin{lstlisting}[numbers=none]
++from server.frontnet_kf import Attitude, Point, Pose, frontnet_kf_default_config, frontnet_kf_update
++
++kf = frontnet_kf_default_config()  # Initialize once at server startup
++
++# Inside 30 Hz Wi-Fi receive loop when (t_sec, x_inf, y_inf, z_inf, phi_inf) arrives:
++meas = Pose(position=Point(t_sec, x_inf, y_inf, z_inf), attitude=Attitude(t_sec, yaw=phi_inf))
++odom = frontnet_kf_update(kf, meas)
++
++x_filt, y_filt, phi_filt = odom.pose.position.x, odom.pose.position.y, odom.pose.attitude.yaw
++vx_rel, vy_rel           = odom.twist.linear.x,  odom.twist.linear.y
++\end{lstlisting}
++
++\end{document}
+diff --git a/docs/presentations/FrontNet_Kalman_Filter_Presentation.pptx b/docs/presentations/FrontNet_Kalman_Filter_Presentation.pptx
+new file mode 100644
+index 0000000..e448992
+Binary files /dev/null and b/docs/presentations/FrontNet_Kalman_Filter_Presentation.pptx differ
+diff --git a/server/frontnet_kf.py b/server/frontnet_kf.py
+new file mode 100644
+index 0000000..93efee5
+--- /dev/null
++++ b/server/frontnet_kf.py
+@@ -0,0 +1,244 @@
++"""
++1:1 Python recreation of the PULP-Frontnet / NanoCockpit Kalman filter.
++
++Ported directly from idsia-robotics/nanocockpit:
++  - src/stm32/app/include/frontnet_types.h
++  - src/stm32/app/include/frontnet_config.h (FRONTNET_KF_DEFAULT_CONFIG)
++  - src/stm32/app/include/frontnet_kf.h
++  - src/stm32/app/src/frontnet_kf.c
++
++Timestamps use float seconds (dt = timestamp - last_update).
++Numeric precision uses pure Python standard library float.
++"""
++
++from __future__ import annotations
++
++from dataclasses import dataclass, field
++import math
++from typing import Optional
++
++
++@dataclass
++class Point:
++    timestamp: float = 0.0  # [s]
++    x: float = 0.0          # [m]
++    y: float = 0.0          # [m]
++    z: float = 0.0          # [m]
++
++
++@dataclass
++class Velocity:
++    timestamp: float = 0.0  # [s]
++    x: float = 0.0          # [m/s]
++    y: float = 0.0          # [m/s]
++    z: float = 0.0          # [m/s]
++
++
++@dataclass
++class Attitude:
++    timestamp: float = 0.0  # [s]
++    roll: float = 0.0       # [rad] or [rad/s]
++    pitch: float = 0.0      # [rad] or [rad/s]
++    yaw: float = 0.0        # [rad] or [rad/s]
++
++
++@dataclass
++class Pose:
++    position: Point = field(default_factory=Point)
++    attitude: Attitude = field(default_factory=Attitude)
++
++
++@dataclass
++class Twist:
++    linear: Velocity = field(default_factory=Velocity)
++    angular: Attitude = field(default_factory=Attitude)
++
++
++@dataclass
++class Odometry:
++    pose: Pose = field(default_factory=Pose)
++    twist: Twist = field(default_factory=Twist)
++
++
++def normalize_angle(alpha: float) -> float:
++    alpha = math.fmod(alpha, 2.0 * math.pi)
++
++    if alpha > math.pi:
++        alpha -= 2.0 * math.pi
++    elif alpha < -math.pi:
++        alpha += 2.0 * math.pi
++
++    return alpha
++
++
++def set_odom_from_pose(pose: Pose) -> Odometry:
++    return Odometry(
++        pose=Pose(
++            position=Point(
++                timestamp=pose.position.timestamp,
++                x=pose.position.x,
++                y=pose.position.y,
++                z=pose.position.z,
++            ),
++            attitude=Attitude(
++                timestamp=pose.attitude.timestamp,
++                roll=pose.attitude.roll,
++                pitch=pose.attitude.pitch,
++                yaw=pose.attitude.yaw,
++            ),
++        ),
++        twist=Twist(
++            linear=Velocity(timestamp=0.0, x=0.0, y=0.0, z=0.0),
++            angular=Attitude(timestamp=0.0, roll=0.0, pitch=0.0, yaw=0.0),
++        ),
++    )
++
++
++@dataclass
++class KfD1State:
++    # Position [m] or [rad]
++    x: float = 0.0
++
++    # Velocity [m/s] or [rad/s]
++    v: float = 0.0
++
++    # Covariance
++    p_xx: float = 0.0
++    p_vv: float = 0.0
++    p_xv: float = 0.0
++
++
++@dataclass
++class KfD1:
++    # The estimated component is an angle which should be normalized to [-pi; pi]
++    angle: bool
++
++    # Variance of observation noise (i.e., inference)
++    r_xx: float
++
++    # Variance of process noise (i.e., acceleration)
++    q_vv: float
++
++    # Current state estimate
++    state: KfD1State = field(default_factory=KfD1State)
++
++
++@dataclass
++class FrontnetKf:
++    x: KfD1
++    y: KfD1
++    z: KfD1
++    phi: KfD1
++
++    # Disable Kalman filter and return the subject pose unfiltered, for test purposes
++    bypass_filter: bool = False
++
++    last_update: Optional[float] = None
++
++
++def frontnet_kf_default_config() -> FrontnetKf:
++    # Theoretically tuned for 30 Hz body-frame (stationary-drone) tracking:
++    #   - r_xx from Allan / first-difference white-noise variance of GAP8 logs
++    #   - q_vv scaled for bounded indoor walking + clamped drone motion at 30 Hz
++    #   - p_vv initialized to realistic initial speed uncertainty to prevent frame-2 velocity spikes
++    # (Upstream NanoCockpit 48 Hz odom-frame defaults were:
++    #  x/y: r_xx=0.012, q_vv=16.0, p_vv=10.0; z: r_xx=0.024, q_vv=6.0, p_vv=10.0;
++    #  phi: r_xx=0.080, q_vv=16.0, p_vv=10.0)
++    return FrontnetKf(
++        bypass_filter=False,
++        x=KfD1(
++            angle=False,
++            r_xx=0.015,
++            q_vv=2.0,
++            state=KfD1State(p_xx=100.0, p_xv=0.0, p_vv=0.25),
++        ),
++        y=KfD1(
++            angle=False,
++            r_xx=0.008,
++            q_vv=2.0,
++            state=KfD1State(p_xx=100.0, p_xv=0.0, p_vv=0.25),
++        ),
++        z=KfD1(
++            angle=False,
++            r_xx=0.005,
++            q_vv=0.25,
++            state=KfD1State(p_xx=100.0, p_xv=0.0, p_vv=0.10),
++        ),
++        phi=KfD1(
++            angle=True,
++            r_xx=0.025,
++            q_vv=1.5,
++            state=KfD1State(p_xx=10.0, p_xv=0.0, p_vv=0.50),
++        ),
++        last_update=None,
++    )
++
++
++def _kf_d1_update(kf: KfD1, x_new: float, dt: float) -> None:
++    q_vv = kf.q_vv * (dt * dt)
++
++    x_ = kf.state.x + kf.state.v * dt
++    v_ = kf.state.v
++    p_xx_ = kf.state.p_xx + 2.0 * kf.state.p_xv * dt + kf.state.p_vv * (dt * dt)
++    p_xv_ = kf.state.p_xv + kf.state.p_vv * dt
++    p_vv_ = kf.state.p_vv + q_vv
++
++    y = x_new - x_
++    s = kf.r_xx + p_xx_
++
++    if kf.angle:
++        y = normalize_angle(y)
++
++    kf.state.x = x_ + y * p_xx_ / s
++    kf.state.v = v_ + y * p_xv_ / s
++    kf.state.p_xx = p_xx_ - p_xx_ * p_xx_ / s
++    kf.state.p_xv = p_xv_ - p_xx_ * p_xv_ / s
++    kf.state.p_vv = p_vv_ - p_xv_ * p_xv_ / s
++
++
++def frontnet_kf_update(kf: FrontnetKf, subject_pose: Pose) -> Odometry:
++    if kf.bypass_filter:
++        return set_odom_from_pose(subject_pose)
++
++    timestamp = subject_pose.position.timestamp
++    dt = 0.0
++    if kf.last_update is not None:
++        dt = timestamp - kf.last_update
++
++    _kf_d1_update(kf.x, subject_pose.position.x, dt)
++    _kf_d1_update(kf.y, subject_pose.position.y, dt)
++    _kf_d1_update(kf.z, subject_pose.position.z, dt)
++    _kf_d1_update(kf.phi, subject_pose.attitude.yaw, dt)
++
++    kf.last_update = timestamp
++
++    return Odometry(
++        pose=Pose(
++            position=Point(
++                timestamp=timestamp,
++                x=kf.x.state.x,
++                y=kf.y.state.x,
++                z=kf.z.state.x,
++            ),
++            attitude=Attitude(
++                timestamp=timestamp,
++                roll=0.0,
++                pitch=0.0,
++                yaw=kf.phi.state.x,
++            ),
++        ),
++        twist=Twist(
++            linear=Velocity(
++                timestamp=timestamp,
++                x=kf.x.state.v,
++                y=kf.y.state.v,
++                z=kf.z.state.v,
++            ),
++            angular=Attitude(
++                timestamp=timestamp,
++                roll=0.0,
++                pitch=0.0,
++                yaw=kf.phi.state.v,
++            ),
++        ),
++    )

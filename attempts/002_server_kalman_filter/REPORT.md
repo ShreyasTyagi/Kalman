@@ -2,10 +2,12 @@
 
 - **Number**: `002`
 - **Side**: `server`
-- **Status**: `active`
+- **Status**: `archived`
 - **Previous Attempt**: `001_shreyas_recreation_ema`
 - **Created**: `2026-11-23T15:18:01+05:30`
+- **Ended**: `2026-12-03T10:17:01+05:30`
 - **Base Commit**: `ac1915a`
+- **End Commit**: `ca37c3c`
 
 ## Goal
 Recreate exact Frontnet 4-axis decoupled constant-velocity Kalman filter in Python (server/frontnet_kf.py) using float seconds timestamps and pure stdlib.

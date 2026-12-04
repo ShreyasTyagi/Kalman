@@ -1,0 +1,2465 @@
+diff --git a/.agents/rules/user-is-lead.md b/.agents/rules/user-is-lead.md
+index 839b706..1fcaddd 100644
+--- a/.agents/rules/user-is-lead.md
++++ b/.agents/rules/user-is-lead.md
+@@ -17,5 +17,8 @@ trigger: always_on
+ ## 3. Workspace, Environment, and Git Hygiene
+ - **Single Virtual Environment**: Use only the canonical `.venv` at the workspace root (`/home/shreyastyagi/Desktop/kalman 2/.venv`). Never create duplicate `venv` or `.venv` folders.
+ - **Multi-Attempt Management**: Track all from-scratch re-attempts on both the `aideck` and `server` sides via `./ws` (`tools/ws.py`), `attempts/`, `EXPERIMENTS.md`, and `ACTIVE_STATE.md`, recording what worked, what didn't work, and how each version differs from the previous one.
+-- **Incremental Dual-Remote Commits**: Commit work incrementally as progress happens (not one giant commit at the end) so changes can be pushed cleanly to both `github` (personal GitHub) and `bitbucket` (lab Bitbucket).
++- **On User Command `"commit"`**: Whenever the user says `"commit"`, immediately:
++  1. Update the experiment log (`attempts/<active>/REPORT.md`, `EXPERIMENTS.md`, and `ACTIVE_STATE.md`) with what changed / worked / failed.
++  2. Create an incremental Git commit via `./ws checkpoint`.
++  3. Push to `github` (`./ws push --remote github`, or `--remote all` once `bitbucket` is configured).
+ - **No Stray Build Artifacts**: Never commit `*.o`, `*.d`, `BUILD/`, `build/`, `__pycache__/`, or virtual environments.
+diff --git a/.~lock.FrontNet_Kalman_Filter_Presentation.pptx# b/.~lock.FrontNet_Kalman_Filter_Presentation.pptx#
+deleted file mode 100644
+index e442137..0000000
+--- a/.~lock.FrontNet_Kalman_Filter_Presentation.pptx#
++++ /dev/null
+@@ -1 +0,0 @@
+-,shreyastyagi,shreyastyagi,02.12.2026 14:05,file:///home/shreyastyagi/.config/libreoffice/4;
+\ No newline at end of file
+diff --git a/FrontNet_Kalman_Filter_Guide.tex b/FrontNet_Kalman_Filter_Guide.tex
+new file mode 100644
+index 0000000..e72c5d0
+--- /dev/null
++++ b/FrontNet_Kalman_Filter_Guide.tex
+@@ -0,0 +1,437 @@
++\documentclass[11pt,a4paper]{article}
++
++\usepackage[margin=0.85in]{geometry}
++\usepackage{amsmath,amssymb}
++\usepackage{booktabs}
++\usepackage{enumitem}
++\usepackage{xcolor}
++\usepackage{listings}
++\usepackage[most]{tcolorbox}
++\usepackage[colorlinks=true,linkcolor=blue!70!black,urlcolor=blue!70!black]{hyperref}
++
++% ---- Color Palette ----
++\definecolor{navy}{RGB}{15,23,42}
++\definecolor{accentblue}{RGB}{29,78,216}
++\definecolor{accentteal}{RGB}{5,150,105}
++\definecolor{slate}{RGB}{51,65,85}
++\definecolor{codebg}{RGB}{248,250,252}
++\definecolor{codeborder}{RGB}{203,213,225}
++\definecolor{codekw}{RGB}{29,78,216}
++\definecolor{codecm}{RGB}{100,116,139}
++\definecolor{codestr}{RGB}{5,150,105}
++
++% ---- Python Listings Style (pure ASCII safe for pdflatex) ----
++\lstdefinestyle{pythonstyle}{
++    language=Python,
++    backgroundcolor=\color{codebg},
++    frame=single,
++    rulecolor=\color{codeborder},
++    basicstyle=\ttfamily\footnotesize,
++    keywordstyle=\color{codekw}\bfseries,
++    commentstyle=\color{codecm}\itshape,
++    stringstyle=\color{codestr},
++    numbers=left,
++    numberstyle=\tiny\color{codecm},
++    numbersep=8pt,
++    showstringspaces=false,
++    breaklines=true,
++    tabsize=4,
++    xleftmargin=12pt,
++    framexleftmargin=8pt
++}
++\lstset{style=pythonstyle}
++
++% ---- Callout Boxes ----
++\newtcolorbox{keybox}[1]{
++    colback=blue!4!white,
++    colframe=accentblue!75!black,
++    fonttitle=\bfseries,
++    title=#1,
++    arc=3pt,
++    boxrule=0.8pt
++}
++
++\title{\textbf{Kalman Filtering for Vision-Based Person Tracking on Crazyflie 2.1}\\[4pt]
++\large Theory on Visual Measurements, FrontNet Formulation, 30\,Hz Tuning,\\
++and Complete Python Implementation (\texttt{server/frontnet\_kf.py})}
++\author{Shreyas Tyagi}
++\date{\today}
++
++\begin{document}
++\maketitle
++\tableofcontents
++\vspace{0.5em}
++\hrule
++\vspace{1em}
++
++% ============================================================================
++\section{How a Kalman Filter Works on Images (Mediated Perception)}
++% ============================================================================
++
++\subsection{Why Raw Pixels Are Not Filtered Directly}
++On the Crazyflie 2.1 with an AI-deck 1.1, the Himax HM01B0 camera captures a $162\times 162$ grayscale image, which is cropped to $160\times 160$, and the PULP-Frontnet CNN consumes the top $96$ rows ($I_k \in \mathbb{R}^{96\times 160} = 15{,}360$ pixels). A Kalman filter does \textbf{not} filter raw pixel intensities directly because:
++\begin{itemize}[leftmargin=1.4em]
++    \item \textbf{High dimensionality \& nonlinearity}: Pixel brightness varies nonlinearly with illumination, background clutter, occlusion, and perspective projection.
++    \item \textbf{Mediated perception}: A vision front-end (CNN) compresses each raw frame $I_k$ into a low-dimensional geometric observation vector $\mathbf{z}_k$:
++    \[
++        \mathbf{z}_k = h_{\mathrm{CNN}}(I_k) + \mathbf{e}_k = \begin{bmatrix} x_k & y_k & z_k & \phi_k \end{bmatrix}^\top
++    \]
++    where $x$ is forward distance [m], $y$ is lateral offset [m] (positive left), $z$ is vertical offset [m], and $\phi$ is relative human heading [rad].
++\end{itemize}
++
++Because a feedforward CNN is \textbf{stateless (memoryless)}, Frame $k$ has no knowledge of Frame $k-1$. Quantization and visual noise introduce frame-to-frame jitter and occasional large outliers (up to $1.53\,\text{m}$ in a single step in our stationary GAP8 logs). The Kalman filter operates recursively in this low-dimensional geometric state space to fuse physics-based motion predictions with noisy CNN observations.
++
++\subsection{Why a Kalman Filter Outperforms a Fixed-$\alpha$ EMA}
++An Exponential Moving Average ($x_F \leftarrow x_F + \alpha (x_{\text{meas}} - x_F)$) has two structural limitations:
++\begin{enumerate}[leftmargin=1.4em]
++    \item \textbf{No velocity state (permanent tracking lag)}: EMA assumes a stationary target. When a person walks steadily at $0.5\,\text{m/s}$, $\mathrm{EMA}(0.30)$ permanently lags behind by $11.7\,\text{cm}$ (and lowering $\alpha$ to $0.15$ doubles the lag to $>23\,\text{cm}$). A constant-velocity Kalman filter estimates velocity $v_k$, driving steady-state ramp lag to $0\,\text{cm}$.
++    \item \textbf{Blind to variable $\Delta t$ over Wi-Fi}: Networked frame arrivals have uneven intervals $\Delta t = t_k - t_{k-1}$. The Kalman filter scales both motion propagation and prediction covariance automatically with $\Delta t$.
++\end{enumerate}
++
++% ============================================================================
++\section{Mathematical Formulation, Equations \& Noise Assumptions}
++% ============================================================================
++
++\subsection{General Linear-Gaussian State-Space Model}
++A discrete-time linear Kalman filter models a latent physical state $\mathbf{x}_k$ and a noisy measurement $\mathbf{z}_k$ as:
++\begin{align}
++    \mathbf{x}_k &= \mathbf{F}_k \mathbf{x}_{k-1} + \mathbf{w}_k, & \mathbf{w}_k &\sim \mathcal{N}(\mathbf{0}, \mathbf{Q}_k) \\
++    \mathbf{z}_k &= \mathbf{H} \mathbf{x}_k + \mathbf{e}_k, & \mathbf{e}_k &\sim \mathcal{N}(\mathbf{0}, \mathbf{R})
++\end{align}
++
++\paragraph{Predict Step (Time Update across $\Delta t$).}
++Before observing $\mathbf{z}_k$, the prior mean and covariance are propagated forward:
++\begin{align}
++    \hat{\mathbf{x}}_{k|k-1} &= \mathbf{F}_k \hat{\mathbf{x}}_{k-1|k-1} \\
++    \mathbf{P}_{k|k-1} &= \mathbf{F}_k \mathbf{P}_{k-1|k-1} \mathbf{F}_k^\top + \mathbf{Q}_k
++\end{align}
++Uncertainty $\mathbf{P}$ \emph{always grows} during prediction because unmodeled accelerations $\mathbf{w}_k$ may occur over $\Delta t$.
++
++\paragraph{Update Step (Measurement Fusion).}
++When $\mathbf{z}_k$ arrives, we compute the innovation (residual) $\tilde{\mathbf{y}}_k$, innovation covariance $\mathbf{S}_k$, optimal Kalman gain $\mathbf{K}_k$, and posterior belief:
++\begin{align}
++    \tilde{\mathbf{y}}_k &= \mathbf{z}_k - \mathbf{H}\hat{\mathbf{x}}_{k|k-1} \\
++    \mathbf{S}_k &= \mathbf{H}\mathbf{P}_{k|k-1}\mathbf{H}^\top + \mathbf{R} \\
++    \mathbf{K}_k &= \mathbf{P}_{k|k-1}\mathbf{H}^\top \mathbf{S}_k^{-1} \\
++    \hat{\mathbf{x}}_{k|k} &= \hat{\mathbf{x}}_{k|k-1} + \mathbf{K}_k \tilde{\mathbf{y}}_k \\
++    \mathbf{P}_{k|k} &= (\mathbf{I} - \mathbf{K}_k \mathbf{H})\mathbf{P}_{k|k-1}
++\end{align}
++Uncertainty $\mathbf{P}$ \emph{always shrinks} after incorporating a new measurement.
++
++\subsection{Unrolled 1D Constant-Velocity Equations (Per Axis)}
++For a single axis with state $\mathbf{x}_k = [p_k,\; v_k]^\top$, symmetric covariance $\mathbf{P} = \begin{bmatrix} p_{xx} & p_{xv} \\ p_{xv} & p_{vv} \end{bmatrix}$, and matrices
++\[
++    \mathbf{F}_k = \begin{bmatrix} 1 & \Delta t \\ 0 & 1 \end{bmatrix}, \qquad
++    \mathbf{H} = \begin{bmatrix} 1 & 0 \end{bmatrix}, \qquad
++    \mathbf{Q}_k = \begin{bmatrix} 0 & 0 \\ 0 & q_{vv}\Delta t^2 \end{bmatrix}, \qquad
++    \mathbf{R} = [r_{xx}],
++\]
++the matrix equations unroll into exact scalar operations with \textbf{no matrix inversion}:
++
++\paragraph{Predict (superscript $-$ denotes prior):}
++\begin{align}
++    x^- &= x + v\,\Delta t, & v^- &= v \\
++    p_{xx}^- &= p_{xx} + 2\,p_{xv}\,\Delta t + p_{vv}\,\Delta t^2 \\
++    p_{xv}^- &= p_{xv} + p_{vv}\,\Delta t \\
++    p_{vv}^- &= p_{vv} + q_{vv}\,\Delta t^2
++\end{align}
++
++\paragraph{Update (given scalar CNN measurement $x_{\text{new}}$):}
++\begin{align}
++    y &= x_{\text{new}} - x^-, \qquad s = r_{xx} + p_{xx}^- \\
++    K_x &= \frac{p_{xx}^-}{s}, \qquad K_v = \frac{p_{xv}^-}{s} \\
++    x_{\text{post}} &= x^- + K_x\,y, \qquad v_{\text{post}} = v^- + K_v\,y \\
++    p_{xx,\text{post}} &= p_{xx}^- - K_x\,p_{xx}^-, \qquad p_{xv,\text{post}} = p_{xv}^- - K_x\,p_{xv}^-, \qquad p_{vv,\text{post}} = p_{vv}^- - K_v\,p_{xv}^-
++\end{align}
++
++\begin{keybox}{How Velocity Is Estimated Without a Velocity Sensor}
++Even though $\mathbf{H} = [1,\, 0]$ observes only position, the predict equation $p_{xv}^- = p_{xv} + p_{vv}\Delta t$ builds positive cross-covariance between position and velocity errors. Consequently, $K_v = p_{xv}^- / (r_{xx} + p_{xx}^-) > 0$, so each position residual $y$ updates both $x$ and $v$ simultaneously.
++\end{keybox}
++
++\subsection{Core Statistical \& Noise Assumptions}
++Under the following five assumptions, the Kalman filter is the provably optimal Minimum Mean Square Error (MMSE) estimator:
++\begin{enumerate}[leftmargin=1.4em]
++    \item \textbf{Linear Markov dynamics and observation}: $\mathbf{F}_k$ and $\mathbf{H}$ are linear.
++    \item \textbf{Zero-mean Gaussian process noise}: $\mathbf{w}_k \sim \mathcal{N}(\mathbf{0}, \mathbf{Q}_k)$ models unmodeled accelerations.
++    \item \textbf{Zero-mean Gaussian measurement noise}: $\mathbf{e}_k \sim \mathcal{N}(\mathbf{0}, \mathbf{R})$ models per-frame CNN error.
++    \item \textbf{White and mutually uncorrelated}: $\mathbb{E}[\mathbf{w}_i\mathbf{w}_j^\top] = \mathbf{0}$, $\mathbb{E}[\mathbf{e}_i\mathbf{e}_j^\top] = \mathbf{0}$ ($i \neq j$), and $\mathbb{E}[\mathbf{w}_i\mathbf{e}_j^\top] = \mathbf{0}$.
++    \item \textbf{Gaussian prior}: $\mathbf{x}_0 \sim \mathcal{N}(\hat{\mathbf{x}}_{0|0}, \mathbf{P}_{0|0})$.
++\end{enumerate}
++\emph{Real-world vision caveats:} CNN pose errors are anisotropic (depth $x$ is noisier than lateral $y$), increase with range, and occasionally produce heavy-tailed spikes under motion blur or partial occlusion.
++
++\subsection{Concrete 3-Frame Numerical Walkthrough ($x$-axis at 30\,Hz)}
++Using our 30\,Hz tuned parameters ($r_{xx} = 0.015$, $q_{vv} = 2.0$, initial $p_{xx} = 100.0$, $p_{xv} = 0.0$, $p_{vv} = 0.25$):
++\begin{itemize}[leftmargin=1.4em]
++    \item \textbf{Frame 1 ($t=0.000\,\text{s}$, $x_{\text{new}} = 2.00\,\text{m}$)}: $\Delta t = 0$, so $K_x = \frac{100}{100.015} = 0.99985$, $K_v = 0$. The filter snaps immediately to $x = 2.00\,\text{m}$, $v = 0\,\text{m/s}$, and $p_{xx}$ collapses from $100.0 \to 0.015$.
++    \item \textbf{Frame 2 ($t=0.033\,\text{s}$, $x_{\text{new}} = 2.02\,\text{m}$)}: Predict yields $p_{xv}^- = 0.25 \times 0.033 = 0.0083$ and $p_{xx}^- \approx 0.0153$, giving $K_x \approx 0.50$ and $K_v \approx 0.27\,\text{s}^{-1}$, smoothly updating both $x$ and $v$.
++    \item \textbf{Steady State (30\,Hz)}: Gains converge to $K_x = 0.148$ and $K_v = 0.36\,\text{s}^{-1}$, rejecting $85\%$ of a single-frame $+1.0\,\text{m}$ CNN glitch ($+0.15\,\text{m}$ residual).
++\end{itemize}
++
++% ============================================================================
++\section{How the FrontNet / PULP-Frontnet Papers Use These Equations}
++% ============================================================================
++
++In the IDSIA literature (Mantegazza et al., ICRA 2019; Palossi et al., IEEE IoT-J 2021; Cereda et al., NanoCockpit, IEEE RAP 2026), the Kalman filter is embedded in a three-stage onboard STM32 pipeline:
++\begin{enumerate}[leftmargin=1.4em]
++    \item \textbf{Latency-Compensated Body $\to$ World (\texttt{cf/odom}) Transform}: The STM32 buffers its own odometry state at $100\,\text{Hz}$. When an inference stamped with capture time $t_n$ arrives ($\sim 33\,\text{ms}$ later), the historical drone pose $(x_d, y_d, z_d, \psi_d)$ at $t_n$ is dequeued and used to project the body-frame CNN prediction into world odometry coordinates:
++    \begin{align}
++        x_{\text{sub}} &= x_d + x_{\text{inf}}\cos\psi_d - y_{\text{inf}}\sin\psi_d, &
++        y_{\text{sub}} &= y_d + x_{\text{inf}}\sin\psi_d + y_{\text{inf}}\cos\psi_d \\
++        z_{\text{sub}} &= z_d + z_{\text{inf}}, &
++        \psi_{\text{sub}} &= \psi_d + \phi_{\text{inf}} + \pi
++    \end{align}
++    Adding $+\pi$ converts FrontNet's convention ($\phi_{\text{inf}} = 0$ when the subject faces the camera) into a standard heading vector.
++    \item \textbf{Diagonal Decoupling ($8\times 8 \to 4 \times 2\times 2$)}: Assuming constant, isotropic, diagonal $\mathbf{Q}$ and $\mathbf{R}$ decouples the 8-state filter into four independent 1D constant-velocity filters (\texttt{kf.x}, \texttt{kf.y}, \texttt{kf.z}, \texttt{kf.phi}), executing in $<10\,\mu\text{s}$ on an STM32F4. For $\phi \in S^1$, the innovation $y_\phi = \phi_{\text{new}} - \phi^-$ is wrapped into $[-\pi, \pi]$ via \texttt{fmod} before the state update.
++    \item \textbf{Target Pose \& Feedforward Control}: A target point is placed $1.5\,\text{m}$ in front of the subject along $\hat{\psi}_{\text{sub}}$, and the KF velocity $\hat{\mathbf{v}}_{\text{sub}}$ is used directly as velocity feedforward at $100\,\text{Hz}$.
++\end{enumerate}
++
++% ============================================================================
++\section{Application in Our Project: Body-Frame Wi-Fi Server, 30\,Hz Tuning \& Evaluation}
++% ============================================================================
++
++\subsection{Architectural Shift: Body-Frame (Stationary-Drone) KF Over Wi-Fi}
++In our laptop-server architecture, the AI-deck's NINA ESP32 bridges \texttt{GAP8 <=> Laptop} over Wi-Fi only (no direct STM32 world-odometry route), and dead-reckoned optical-flow world coordinates accumulate drift. Because person-following requires only relative geometry and our controller enforces strict safety clamps (\texttt{velMax = 0.25\,m/s}, \texttt{yawMax = 25\,deg/s}), feeding body-frame $(x, y, z, \phi)$ directly into our 4 decoupled KFs estimates smoothed relative pose and closing velocity ($v_{\text{person}} - v_{\text{drone}}$) with zero odometry drift.
++
++\subsection{Noise Identification \& Theoretical 30\,Hz Tuning}
++Our captured GAP8 logs (\texttt{eval/logs/*.csv}, 2{,}087 frames across 4 tape-measured positions) were logged over Crazyradio at $10\,\text{Hz}$ ($\Delta t = 100\,\text{ms}$). Replaying $100\,\text{ms}$ timestamps into $q_{vv}\Delta t^2$ inflates process noise by $9\times$ compared to $30\,\text{Hz}$ ($\Delta t = 33.3\,\text{ms}$). Furthermore, total sample variance mixes slow human posture sway with CNN noise.
++
++To isolate true rate-independent per-frame white CNN noise, we computed the \textbf{Allan first-difference variance}:
++\[
++    \sigma_{\text{white}}^2 = \frac{1}{2}\operatorname{Var}(z_k - z_{k-1})
++\]
++which revealed $\sigma_x \approx 0.10\,\text{m}$ (depth), $\sigma_y \approx 0.068\,\text{m}$ (lateral, $\sim 2\times$ cleaner than depth), $\sigma_z \approx 0.022\,\text{m}$, and $\sigma_\phi \approx 0.09\,\text{rad}$. Scaling $q_{vv}$ for bounded $30\,\text{Hz}$ indoor motion ($<1.7\,\text{cm/frame}$) and reducing initial $p_{vv,0}$ from $10.0 \to 0.25$ (eliminating Frame-2 startup velocity spikes) yields Table~\ref{tab:tuning}.
++
++\begin{table}[h]
++\centering
++\caption{Stock NanoCockpit Parameters vs. Theoretically Tuned 30\,Hz Body-Frame Parameters.}
++\label{tab:tuning}
++\small
++\begin{tabular}{@{}lcccc@{}}
++\toprule
++\textbf{Axis} & \textbf{Stock ($r_{xx}, q_{vv}, p_{vv,0}$)} & \textbf{Tuned 30\,Hz ($r_{xx}, q_{vv}, p_{vv,0}$)} & \textbf{30\,Hz Gains ($K_x, K_v$)} & \textbf{Out. White Std} \\
++\midrule
++$x$ (depth)   & $0.012,\; 16.0,\; 10.0$ & $\mathbf{0.015,\; 2.00,\; 0.25}$ & $0.148,\; 0.36$ & $3.5\,\text{cm}$ ($35\%$) \\
++$y$ (lateral) & $0.012,\; 16.0,\; 10.0$ & $\mathbf{0.008,\; 2.00,\; 0.25}$ & $0.171,\; 0.48$ & $2.6\,\text{cm}$ ($37\%$) \\
++$z$ (height)  & $0.024,\; 6.00,\; 10.0$ & $\mathbf{0.005,\; 0.25,\; 0.10}$ & $0.118,\; 0.22$ & $0.8\,\text{cm}$ ($31\%$) \\
++$\phi$ (yaw)  & $0.080,\; 16.0,\; 10.0$ & $\mathbf{0.025,\; 1.50,\; 0.50}$ & $0.123,\; 0.24$ & $0.031\,\text{rad}$ ($1.8^\circ$) \\
++\bottomrule
++\end{tabular}
++\end{table}
++
++\subsection{Evaluation Summary (Hardware Logs \& Closed-Loop 30\,Hz Simulation)}
++Table~\ref{tab:eval} summarizes the verified performance across our analytical unit checks, 2{,}087 real GAP8 hardware frames, and closed-loop 30\,Hz approach/yaw and walk/reverse simulations with injected CNN spikes.
++
++\begin{table}[h]
++\centering
++\caption{30\,Hz Quantitative Evaluation: EMA(0.30) vs. Stock KF vs. Tuned 30\,Hz KF.}
++\label{tab:eval}
++\small
++\begin{tabular}{@{}lccc@{}}
++\toprule
++\textbf{Evaluation Metric (at 30\,Hz)} & \textbf{EMA ($\alpha=0.30$)} & \textbf{Stock KF ($q_{vv}=16$)} & \textbf{Tuned 30\,Hz KF} \\
++\midrule
++Position white-noise std ($x$ / $y$) & $41\%$ of raw & $45\%$ ($4.5$ / $3.2\,\text{cm}$) & $\mathbf{35\%\ (3.5\ /\ 2.6\,\text{cm})}$ \\
++Single-frame $+1.0\,\text{m}$ CNN glitch & $+0.30\,\text{m}$ & $+0.25\,\text{m}$ & $\mathbf{+0.15\,\text{m}\ (85\%\text{ rejected})}$ \\
++Spurious velocity std at rest ($\hat{v}_x$) & --- & $0.165\,\text{m/s}$ (F2: $0.25$) & $\mathbf{0.070\,\text{m/s}\ (\text{F2: }0.01)}$ \\
++$0.5\,\text{m/s}$ walk ramp lag & $11.7\,\text{cm}$ (permanent) & $3.3\,\text{cm} \to 0\,\text{cm}$ & $\mathbf{6.2\,\text{cm} \to 0\,\text{cm}}$ \\
++Closed-loop cmd chatter ($\Delta v_x$ / $\Delta\dot{\psi}$) & $0.0171\,\text{m/s}$ / $0.371^\circ/\text{s}$ & $0.0143$ / $0.299^\circ/\text{s}$ & $\mathbf{0.0087\ /\ 0.203^\circ/\text{s}\ (-50\%)}$ \\
++\bottomrule
++\end{tabular}
++\end{table}
++
++% ============================================================================
++\section{Complete Python Implementation (\texttt{server/frontnet\_kf.py})}
++% ============================================================================
++
++The entire filter is implemented in pure Python standard library (\texttt{dataclasses}, \texttt{math}, \texttt{typing}) with zero external dependencies and float-second timestamps.
++
++\subsection{Block 1 \& 2: Data Types, Circular Angle Wrapping \& Bypass Helper}
++\begin{lstlisting}[firstnumber=14]
++from __future__ import annotations
++
++from dataclasses import dataclass, field
++import math
++from typing import Optional
++
++
++@dataclass
++class Point:
++    timestamp: float = 0.0  # [s]
++    x: float = 0.0          # [m]
++    y: float = 0.0          # [m]
++    z: float = 0.0          # [m]
++
++
++@dataclass
++class Velocity:
++    timestamp: float = 0.0  # [s]
++    x: float = 0.0          # [m/s]
++    y: float = 0.0          # [m/s]
++    z: float = 0.0          # [m/s]
++
++
++@dataclass
++class Attitude:
++    timestamp: float = 0.0  # [s]
++    roll: float = 0.0       # [rad] or [rad/s]
++    pitch: float = 0.0      # [rad] or [rad/s]
++    yaw: float = 0.0        # [rad] or [rad/s]
++
++
++@dataclass
++class Pose:
++    position: Point = field(default_factory=Point)
++    attitude: Attitude = field(default_factory=Attitude)
++
++
++@dataclass
++class Twist:
++    linear: Velocity = field(default_factory=Velocity)
++    angular: Attitude = field(default_factory=Attitude)
++
++
++@dataclass
++class Odometry:
++    pose: Pose = field(default_factory=Pose)
++    twist: Twist = field(default_factory=Twist)
++
++
++def normalize_angle(alpha: float) -> float:
++    # Matches C fmodf + shift into [-pi, pi] for S^1 circular innovation
++    alpha = math.fmod(alpha, 2.0 * math.pi)
++    if alpha > math.pi:
++        alpha -= 2.0 * math.pi
++    elif alpha < -math.pi:
++        alpha += 2.0 * math.pi
++    return alpha
++
++
++def set_odom_from_pose(pose: Pose) -> Odometry:
++    return Odometry(
++        pose=Pose(
++            position=Point(pose.position.timestamp, pose.position.x,
++                           pose.position.y, pose.position.z),
++            attitude=Attitude(pose.attitude.timestamp, pose.attitude.roll,
++                              pose.attitude.pitch, pose.attitude.yaw),
++        ),
++        twist=Twist(
++            linear=Velocity(0.0, 0.0, 0.0, 0.0),
++            angular=Attitude(0.0, 0.0, 0.0, 0.0),
++        ),
++    )
++\end{lstlisting}
++
++\subsection{Block 3 \& 4: Filter State Structs \& Tuned 30\,Hz Default Config}
++\begin{lstlisting}[firstnumber=97]
++@dataclass
++class KfD1State:
++    x: float = 0.0     # Position [m] or angle [rad]
++    v: float = 0.0     # Velocity [m/s] or angular rate [rad/s]
++    p_xx: float = 0.0  # Position variance P[0,0]
++    p_vv: float = 0.0  # Velocity variance P[1,1]
++    p_xv: float = 0.0  # Position-velocity cross-covariance P[0,1]
++
++
++@dataclass
++class KfD1:
++    angle: bool        # True for phi (wraps innovation to [-pi, pi])
++    r_xx: float        # Measurement noise variance R
++    q_vv: float        # Process acceleration noise variance Q
++    state: KfD1State = field(default_factory=KfD1State)
++
++
++@dataclass
++class FrontnetKf:
++    x: KfD1
++    y: KfD1
++    z: KfD1
++    phi: KfD1
++    bypass_filter: bool = False
++    last_update: Optional[float] = None
++
++
++def frontnet_kf_default_config() -> FrontnetKf:
++    return FrontnetKf(
++        bypass_filter=False,
++        x=KfD1(angle=False, r_xx=0.015, q_vv=2.0,
++               state=KfD1State(p_xx=100.0, p_xv=0.0, p_vv=0.25)),
++        y=KfD1(angle=False, r_xx=0.008, q_vv=2.0,
++               state=KfD1State(p_xx=100.0, p_xv=0.0, p_vv=0.25)),
++        z=KfD1(angle=False, r_xx=0.005, q_vv=0.25,
++               state=KfD1State(p_xx=100.0, p_xv=0.0, p_vv=0.10)),
++        phi=KfD1(angle=True, r_xx=0.025, q_vv=1.5,
++                 state=KfD1State(p_xx=10.0, p_xv=0.0, p_vv=0.50)),
++        last_update=None,
++    )
++\end{lstlisting}
++
++\subsection{Block 5 \& 6: Core 1D Update (\texttt{\_kf\_d1\_update}) \& 4-Axis Entry Point}
++\begin{lstlisting}[firstnumber=177]
++def _kf_d1_update(kf: KfD1, x_new: float, dt: float) -> None:
++    # 1. Predict step (prior mean and covariance)
++    q_vv = kf.q_vv * (dt * dt)
++
++    x_ = kf.state.x + kf.state.v * dt
++    v_ = kf.state.v
++    p_xx_ = kf.state.p_xx + 2.0 * kf.state.p_xv * dt + kf.state.p_vv * (dt * dt)
++    p_xv_ = kf.state.p_xv + kf.state.p_vv * dt
++    p_vv_ = kf.state.p_vv + q_vv
++
++    # 2. Innovation & scalar innovation variance
++    y = x_new - x_
++    s = kf.r_xx + p_xx_
++
++    if kf.angle:
++        y = normalize_angle(y)
++
++    # 3. Posterior update (Kx = p_xx_ / s, Kv = p_xv_ / s)
++    kf.state.x = x_ + y * p_xx_ / s
++    kf.state.v = v_ + y * p_xv_ / s
++    kf.state.p_xx = p_xx_ - p_xx_ * p_xx_ / s
++    kf.state.p_xv = p_xv_ - p_xx_ * p_xv_ / s
++    kf.state.p_vv = p_vv_ - p_xv_ * p_xv_ / s
++
++
++def frontnet_kf_update(kf: FrontnetKf, subject_pose: Pose) -> Odometry:
++    if kf.bypass_filter:
++        return set_odom_from_pose(subject_pose)
++
++    timestamp = subject_pose.position.timestamp
++    dt = 0.0
++    if kf.last_update is not None:
++        dt = timestamp - kf.last_update
++
++    _kf_d1_update(kf.x,   subject_pose.position.x,   dt)
++    _kf_d1_update(kf.y,   subject_pose.position.y,   dt)
++    _kf_d1_update(kf.z,   subject_pose.position.z,   dt)
++    _kf_d1_update(kf.phi, subject_pose.attitude.yaw, dt)
++
++    kf.last_update = timestamp
++
++    return Odometry(
++        pose=Pose(
++            position=Point(timestamp, kf.x.state.x, kf.y.state.x, kf.z.state.x),
++            attitude=Attitude(timestamp, 0.0, 0.0, kf.phi.state.x),
++        ),
++        twist=Twist(
++            linear=Velocity(timestamp, kf.x.state.v, kf.y.state.v, kf.z.state.v),
++            angular=Attitude(timestamp, 0.0, 0.0, kf.phi.state.v),
++        ),
++    )
++\end{lstlisting}
++
++\subsection{Server-Side Usage Example (6 Lines)}
++\begin{lstlisting}[numbers=none]
++from server.frontnet_kf import Attitude, Point, Pose, frontnet_kf_default_config, frontnet_kf_update
++
++kf = frontnet_kf_default_config()  # Initialize once at server startup
++
++# Inside 30 Hz Wi-Fi receive loop when (t_sec, x_inf, y_inf, z_inf, phi_inf) arrives:
++meas = Pose(position=Point(t_sec, x_inf, y_inf, z_inf), attitude=Attitude(t_sec, yaw=phi_inf))
++odom = frontnet_kf_update(kf, meas)
++
++x_filt, y_filt, phi_filt = odom.pose.position.x, odom.pose.position.y, odom.pose.attitude.yaw
++vx_rel, vy_rel           = odom.twist.linear.x,  odom.twist.linear.y
++\end{lstlisting}
++
++\end{document}
+diff --git a/server/frontnet_kf.py b/server/frontnet_kf.py
+index 93efee5..0336392 100644
+--- a/server/frontnet_kf.py
++++ b/server/frontnet_kf.py
+@@ -137,38 +137,33 @@ class FrontnetKf:
+ 
+ 
+ def frontnet_kf_default_config() -> FrontnetKf:
+-    # Theoretically tuned for 30 Hz body-frame (stationary-drone) tracking:
+-    #   - r_xx from Allan / first-difference white-noise variance of GAP8 logs
+-    #   - q_vv scaled for bounded indoor walking + clamped drone motion at 30 Hz
+-    #   - p_vv initialized to realistic initial speed uncertainty to prevent frame-2 velocity spikes
+-    # (Upstream NanoCockpit 48 Hz odom-frame defaults were:
+-    #  x/y: r_xx=0.012, q_vv=16.0, p_vv=10.0; z: r_xx=0.024, q_vv=6.0, p_vv=10.0;
+-    #  phi: r_xx=0.080, q_vv=16.0, p_vv=10.0)
++    # Exact upstream NanoCockpit / PULP-Frontnet world-frame (cf/odom) defaults
++    # from src/stm32/app/include/frontnet_config.h (FRONTNET_KF_DEFAULT_CONFIG).
+     return FrontnetKf(
+         bypass_filter=False,
+         x=KfD1(
+             angle=False,
+-            r_xx=0.015,
+-            q_vv=2.0,
+-            state=KfD1State(p_xx=100.0, p_xv=0.0, p_vv=0.25),
++            r_xx=0.012,
++            q_vv=16.0,
++            state=KfD1State(p_xx=100.0, p_xv=0.0, p_vv=10.0),
+         ),
+         y=KfD1(
+             angle=False,
+-            r_xx=0.008,
+-            q_vv=2.0,
+-            state=KfD1State(p_xx=100.0, p_xv=0.0, p_vv=0.25),
++            r_xx=0.012,
++            q_vv=16.0,
++            state=KfD1State(p_xx=100.0, p_xv=0.0, p_vv=10.0),
+         ),
+         z=KfD1(
+             angle=False,
+-            r_xx=0.005,
+-            q_vv=0.25,
+-            state=KfD1State(p_xx=100.0, p_xv=0.0, p_vv=0.10),
++            r_xx=0.024,
++            q_vv=6.0,
++            state=KfD1State(p_xx=100.0, p_xv=0.0, p_vv=10.0),
+         ),
+         phi=KfD1(
+             angle=True,
+-            r_xx=0.025,
+-            q_vv=1.5,
+-            state=KfD1State(p_xx=10.0, p_xv=0.0, p_vv=0.50),
++            r_xx=0.080,
++            q_vv=16.0,
++            state=KfD1State(p_xx=10.0, p_xv=0.0, p_vv=10.0),
+         ),
+         last_update=None,
+     )
+diff --git a/server/kalman_server.py b/server/kalman_server.py
+new file mode 100644
+index 0000000..dec46b6
+--- /dev/null
++++ b/server/kalman_server.py
+@@ -0,0 +1,1014 @@
++#!/usr/bin/env python3
++"""
++World-frame Frontnet Kalman filter server with local web UI dashboard and
++full end-to-end verification logging + statistical reporting.
++
++1. Connects to Crazyflie over Crazyradio PA (single radio owner for AppChannel,
++   flight takeoff/hover/tracking/estop control, and live STM32 telemetry logs
++   including round-trip echo of kfWorld.x/y/z/phi).
++2. Serves a local offline web dashboard (default http://127.0.0.1:8080) showing
++   connected drone status, live flight data, top-down world map, Takeoff & Hover
++   (kfWorld.fly), Enable Tracking (frontnet.enable_control), and Emergency Stop.
++3. Connects over Wi-Fi TCP to the AI-deck NINA ESP32 CPX bridge (port 5000),
++   receives 48 B CPX_F_APP packets (32 B state_msg_t + 16 B raw inference),
++   runs exact Frontnet world transform + Frontnet KF, sends 16 B filtered world
++   pose (x, y, z, phi) over Crazyradio AppChannel, and logs all 38 fields to CSV.
++4. On exit (Ctrl+C), automatically computes and saves the full statistical
++   analysis report (<log>_stats.json + <log>_report.html) via analyze_log.py.
++"""
++
++from __future__ import annotations
++
++import argparse
++from collections import deque
++import csv
++from dataclasses import asdict, dataclass
++from datetime import datetime
++from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
++import json
++import math
++from pathlib import Path
++import socket
++import struct
++import sys
++import threading
++import time
++from typing import Callable, Optional
++
++from analyze_log import write_reports
++from frontnet_kf import (
++    Attitude,
++    FrontnetKf,
++    Odometry,
++    Point,
++    Pose,
++    frontnet_kf_default_config,
++    frontnet_kf_update,
++)
++
++# CPX protocol constants (src/gap/lib/cpx/cpx_types.h, src/nina/main/cpx_wifi.c)
++CPX_VERSION = 0
++CPX_F_APP = 0x05
++CPX_TCP_MAX_PAYLOAD = 4088  # 4092 - sizeof(cpx_tcp_header_t)
++
++# Wire formats (little-endian, packed)
++CPX_TCP_HEADER_STRUCT = struct.Struct("<HBB")
++WORLD_INFERENCE_STRUCT = struct.Struct("<Ihhhhhhhhhihhhffff")  # 32 B + 16 B = 48 B
++FILTERED_POSE_STRUCT = struct.Struct("<ffff")                  # 16 B
++
++assert CPX_TCP_HEADER_STRUCT.size == 4
++assert WORLD_INFERENCE_STRUCT.size == 48
++assert FILTERED_POSE_STRUCT.size == 16
++
++DEFAULT_HOST = "aideck.local"
++DEFAULT_PORT = 5000
++DEFAULT_URI = "radio://0/80/2M/E7E7E7E7E7"
++DEFAULT_UI_PORT = 8080
++DEFAULT_DESIRED_DIST = 1.50
++
++DASHBOARD_HTML_PATH = Path(__file__).resolve().parent / "dashboard.html"
++
++CSV_COLUMNS = (
++    "seq",
++    "host_time_s",
++    "host_dt_ms",
++    "fps_inst",
++    "stm32_ts_ms",
++    "stm32_dt_ms",
++    "drone_x",
++    "drone_y",
++    "drone_z",
++    "drone_yaw",
++    "inf_x",
++    "inf_y",
++    "inf_z",
++    "inf_phi",
++    "raw_world_x",
++    "raw_world_y",
++    "raw_world_z",
++    "raw_world_yaw",
++    "filt_x",
++    "filt_y",
++    "filt_z",
++    "filt_phi",
++    "filt_vx",
++    "filt_vy",
++    "filt_vz",
++    "filt_vphi",
++    "tgt_x",
++    "tgt_y",
++    "stm32_tx_cnt",
++    "stm32_rx_cnt",
++    "stm32_filt_x",
++    "stm32_filt_y",
++    "stm32_filt_z",
++    "stm32_filt_phi",
++    "stm32_cmd_vx",
++    "stm32_cmd_vy",
++    "stm32_cmd_yaw",
++    "stm32_state",
++    "stm32_fresh",
++    "vbat",
++)
++
++
++@dataclass(frozen=True)
++class WorldInferencePacket:
++    stm32_ts_ms: int
++    drone_x: float      # [m]
++    drone_y: float      # [m]
++    drone_z: float      # [m]
++    drone_yaw: float    # [rad]
++    inf_x: float        # [m]
++    inf_y: float        # [m]
++    inf_z: float        # [m]
++    inf_phi: float      # [rad]
++
++
++@dataclass
++class DashboardSnapshot:
++    uri: str = DEFAULT_URI
++    radio_connected: bool = False
++    wifi_host: str = DEFAULT_HOST
++    wifi_port: int = DEFAULT_PORT
++    wifi_connected: bool = False
++    fps: float = 0.0
++    rx_count: int = 0
++    skipped_zero_ts: int = 0
++
++    fly: int = 0
++    enable_control: int = 0
++    fsm_state: int = 0
++    fresh: int = 0
++    vbat: float = 0.0
++    stm32_tx_cnt: int = 0
++    stm32_rx_cnt: int = 0
++    stm32_filt_x: float = 0.0
++    stm32_filt_y: float = 0.0
++    stm32_filt_z: float = 0.0
++    stm32_filt_phi: float = 0.0
++    cmd_vx: float = 0.0
++    cmd_vy: float = 0.0
++    cmd_yaw: float = 0.0
++    cmd_ztgt: float = 0.0
++
++    drone_x: float = 0.0
++    drone_y: float = 0.0
++    drone_z: float = 0.0
++    drone_yaw: float = 0.0  # [rad]
++
++    inf_x: float = 0.0
++    inf_y: float = 0.0
++    inf_z: float = 0.0
++    inf_phi: float = 0.0
++
++    raw_world_x: float = 0.0
++    raw_world_y: float = 0.0
++    raw_world_z: float = 0.0
++    raw_world_yaw: float = 0.0
++
++    filt_x: float = 0.0
++    filt_y: float = 0.0
++    filt_z: float = 0.0
++    filt_phi: float = 0.0
++    filt_vx: float = 0.0
++    filt_vy: float = 0.0
++    tgt_x: float = 0.0
++    tgt_y: float = 0.0
++
++
++class DashboardHub:
++    """Thread-safe telemetry state + flight control callbacks for the local web UI."""
++
++    def __init__(
++        self,
++        uri: str,
++        wifi_host: str,
++        wifi_port: int,
++        set_fly_cb: Optional[Callable[[bool], None]] = None,
++        set_tracking_cb: Optional[Callable[[bool], None]] = None,
++        estop_cb: Optional[Callable[[], None]] = None,
++    ) -> None:
++        self._lock = threading.Lock()
++        self.snap = DashboardSnapshot(uri=uri, wifi_host=wifi_host, wifi_port=wifi_port)
++        self._set_fly_cb = set_fly_cb
++        self._set_tracking_cb = set_tracking_cb
++        self._estop_cb = estop_cb
++        self._packet_times: deque[float] = deque()
++
++    def update_fields(self, **kwargs) -> None:
++        with self._lock:
++            for k, v in kwargs.items():
++                setattr(self.snap, k, v)
++
++    def read_stm32_telemetry(self) -> dict:
++        with self._lock:
++            return {
++                "stm32_tx_cnt": self.snap.stm32_tx_cnt,
++                "stm32_rx_cnt": self.snap.stm32_rx_cnt,
++                "stm32_filt_x": self.snap.stm32_filt_x,
++                "stm32_filt_y": self.snap.stm32_filt_y,
++                "stm32_filt_z": self.snap.stm32_filt_z,
++                "stm32_filt_phi": self.snap.stm32_filt_phi,
++                "cmd_vx": self.snap.cmd_vx,
++                "cmd_vy": self.snap.cmd_vy,
++                "cmd_yaw": self.snap.cmd_yaw,
++                "fsm_state": self.snap.fsm_state,
++                "fresh": self.snap.fresh,
++                "vbat": self.snap.vbat,
++            }
++
++    def record_zero_ts_packet(self, pkt: WorldInferencePacket, skipped_zero_ts: int) -> None:
++        now = time.monotonic()
++        with self._lock:
++            self._packet_times.append(now)
++            cutoff = now - 1.0
++            while self._packet_times and self._packet_times[0] < cutoff:
++                self._packet_times.popleft()
++            self.snap.fps = float(len(self._packet_times))
++            self.snap.skipped_zero_ts = skipped_zero_ts
++            self.snap.inf_x = pkt.inf_x
++            self.snap.inf_y = pkt.inf_y
++            self.snap.inf_z = pkt.inf_z
++            self.snap.inf_phi = pkt.inf_phi
++
++    def record_packet(
++        self,
++        pkt: WorldInferencePacket,
++        subject_pose: Pose,
++        odom: Odometry,
++        tgt_x: float,
++        tgt_y: float,
++        rx_count: int,
++        skipped_zero_ts: int,
++    ) -> None:
++        now = time.monotonic()
++        with self._lock:
++            self._packet_times.append(now)
++            cutoff = now - 1.0
++            while self._packet_times and self._packet_times[0] < cutoff:
++                self._packet_times.popleft()
++            self.snap.fps = float(len(self._packet_times))
++            self.snap.rx_count = rx_count
++            self.snap.skipped_zero_ts = skipped_zero_ts
++
++            self.snap.drone_x = pkt.drone_x
++            self.snap.drone_y = pkt.drone_y
++            self.snap.drone_z = pkt.drone_z
++            self.snap.drone_yaw = pkt.drone_yaw
++
++            self.snap.inf_x = pkt.inf_x
++            self.snap.inf_y = pkt.inf_y
++            self.snap.inf_z = pkt.inf_z
++            self.snap.inf_phi = pkt.inf_phi
++
++            self.snap.raw_world_x = subject_pose.position.x
++            self.snap.raw_world_y = subject_pose.position.y
++            self.snap.raw_world_z = subject_pose.position.z
++            self.snap.raw_world_yaw = subject_pose.attitude.yaw
++
++            self.snap.filt_x = odom.pose.position.x
++            self.snap.filt_y = odom.pose.position.y
++            self.snap.filt_z = odom.pose.position.z
++            self.snap.filt_phi = odom.pose.attitude.yaw
++            self.snap.filt_vx = odom.twist.linear.x
++            self.snap.filt_vy = odom.twist.linear.y
++            self.snap.tgt_x = tgt_x
++            self.snap.tgt_y = tgt_y
++
++    def snapshot_dict(self) -> dict:
++        now = time.monotonic()
++        with self._lock:
++            cutoff = now - 1.0
++            while self._packet_times and self._packet_times[0] < cutoff:
++                self._packet_times.popleft()
++            self.snap.fps = float(len(self._packet_times))
++            return asdict(self.snap)
++
++    def set_fly(self, enable: bool) -> None:
++        if self._set_fly_cb is None:
++            raise RuntimeError("Radio not connected")
++        self._set_fly_cb(enable)
++        with self._lock:
++            self.snap.fly = 1 if enable else 0
++            if not enable:
++                self.snap.enable_control = 0
++
++    def set_tracking(self, enable: bool) -> None:
++        if self._set_tracking_cb is None:
++            raise RuntimeError("Radio not connected")
++        self._set_tracking_cb(enable)
++        with self._lock:
++            self.snap.enable_control = 1 if enable else 0
++
++    def trigger_estop(self) -> None:
++        if self._estop_cb is None:
++            raise RuntimeError("Radio not connected")
++        self._estop_cb()
++        with self._lock:
++            self.snap.fly = 0
++            self.snap.enable_control = 0
++
++
++def start_dashboard_server(hub: DashboardHub, port: int) -> ThreadingHTTPServer:
++    html_bytes = DASHBOARD_HTML_PATH.read_bytes()
++
++    class Handler(BaseHTTPRequestHandler):
++        def log_message(self, format: str, *args) -> None:
++            return  # Keep terminal clean for flight logs
++
++        def _send_json(self, code: int, payload: dict) -> None:
++            body = json.dumps(payload).encode("utf-8")
++            self.send_response(code)
++            self.send_header("Content-Type", "application/json")
++            self.send_header("Content-Length", str(len(body)))
++            self.send_header("Cache-Control", "no-store")
++            self.end_headers()
++            self.wfile.write(body)
++
++        def do_GET(self) -> None:
++            if self.path in ("/", "/index.html"):
++                self.send_response(200)
++                self.send_header("Content-Type", "text/html; charset=utf-8")
++                self.send_header("Content-Length", str(len(html_bytes)))
++                self.end_headers()
++                self.wfile.write(html_bytes)
++            elif self.path == "/api/state":
++                self._send_json(200, hub.snapshot_dict())
++            else:
++                self.send_error(404)
++
++        def do_POST(self) -> None:
++            try:
++                length = int(self.headers.get("Content-Length", "0"))
++                raw = self.rfile.read(length) if length > 0 else b"{}"
++                if self.path == "/api/fly":
++                    data = json.loads(raw.decode("utf-8"))
++                    enable = bool(data.get("enable", False))
++                    hub.set_fly(enable)
++                    print(f"[ui] kfWorld.fly -> {int(enable)}", flush=True)
++                    self._send_json(200, {"ok": True, "enable": enable})
++                elif self.path == "/api/tracking":
++                    data = json.loads(raw.decode("utf-8"))
++                    enable = bool(data.get("enable", False))
++                    hub.set_tracking(enable)
++                    print(f"[ui] frontnet.enable_control -> {int(enable)}", flush=True)
++                    self._send_json(200, {"ok": True, "enable": enable})
++                elif self.path == "/api/estop":
++                    hub.trigger_estop()
++                    print("[ui] EMERGENCY STOP triggered", flush=True)
++                    self._send_json(200, {"ok": True})
++                else:
++                    self.send_error(404)
++            except Exception as exc:
++                self._send_json(500, {"ok": False, "error": str(exc)})
++
++    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
++    thread = threading.Thread(target=server.serve_forever, daemon=True)
++    thread.start()
++    return server
++
++
++def quatdecompress(comp: int) -> tuple[float, float, float, float]:
++    """Decompress 32-bit Crazyflie quaternion to (qx, qy, qz, qw) (quatcompress.h)."""
++    comp &= 0xFFFFFFFF
++    q = [0.0, 0.0, 0.0, 0.0]
++    mask = (1 << 9) - 1
++    i_largest = (comp >> 30) & 0x3
++    sum_squares = 0.0
++
++    for i in (3, 2, 1, 0):
++        if i != i_largest:
++            mag = comp & mask
++            negbit = (comp >> 9) & 0x1
++            comp >>= 10
++            val = math.sqrt(0.5) * (mag / mask)
++            if negbit == 1:
++                val = -val
++            q[i] = val
++            sum_squares += val * val
++
++    q[i_largest] = math.sqrt(max(0.0, 1.0 - sum_squares))
++    return q[0], q[1], q[2], q[3]
++
++
++def quat_xyzw_to_yaw(qx: float, qy: float, qz: float, qw: float) -> float:
++    """Extract yaw [rad] matching Crazyflie math3d.h :: quat2rpy()."""
++    return math.atan2(
++        2.0 * (qw * qz + qx * qy),
++        1.0 - 2.0 * (qy * qy + qz * qz),
++    )
++
++
++def unpack_world_inference(payload: bytes) -> WorldInferencePacket:
++    """Unpack 48-byte world_inference_packet_t sent by GAP8."""
++    fields = WORLD_INFERENCE_STRUCT.unpack(payload)
++    stm32_ts_ms = fields[0]
++    x_mm, y_mm, z_mm = fields[1], fields[2], fields[3]
++    quat_comp = fields[10]
++    inf_x, inf_y, inf_z, inf_phi = fields[14], fields[15], fields[16], fields[17]
++
++    qx, qy, qz, qw = quatdecompress(quat_comp)
++    drone_yaw = quat_xyzw_to_yaw(qx, qy, qz, qw)
++
++    return WorldInferencePacket(
++        stm32_ts_ms=stm32_ts_ms,
++        drone_x=x_mm / 1000.0,
++        drone_y=y_mm / 1000.0,
++        drone_z=z_mm / 1000.0,
++        drone_yaw=drone_yaw,
++        inf_x=inf_x,
++        inf_y=inf_y,
++        inf_z=inf_z,
++        inf_phi=inf_phi,
++    )
++
++
++def compute_subject_pose_in_odom_frame(pkt: WorldInferencePacket, timestamp_s: float) -> Pose:
++    """Exact port of NanoCockpit frontnet_main.c :: computeSubjectPoseInOdomFrame()."""
++    cos_y = math.cos(pkt.drone_yaw)
++    sin_y = math.sin(pkt.drone_yaw)
++
++    return Pose(
++        position=Point(
++            timestamp=timestamp_s,
++            x=pkt.drone_x + cos_y * pkt.inf_x - sin_y * pkt.inf_y,
++            y=pkt.drone_y + sin_y * pkt.inf_x + cos_y * pkt.inf_y,
++            z=pkt.drone_z + pkt.inf_z,
++        ),
++        attitude=Attitude(
++            timestamp=timestamp_s,
++            roll=0.0,
++            pitch=0.0,
++            yaw=pkt.drone_yaw + pkt.inf_phi + math.pi,
++        ),
++    )
++
++
++def pack_filtered_pose(odom: Odometry) -> bytes:
++    """Pack 16-byte filtered world pose (x, y, z, phi) for STM32 AppChannel."""
++    return FILTERED_POSE_STRUCT.pack(
++        odom.pose.position.x,
++        odom.pose.position.y,
++        odom.pose.position.z,
++        odom.pose.attitude.yaw,
++    )
++
++
++def recv_exact(sock: socket.socket, n: int) -> Optional[bytes]:
++    """Read exactly n bytes from a TCP socket, or return None on EOF."""
++    buf = bytearray()
++    while len(buf) < n:
++        chunk = sock.recv(n - len(buf))
++        if not chunk:
++            return None
++        buf.extend(chunk)
++    return bytes(buf)
++
++
++def iter_cpx_app_payloads(
++    host: str,
++    port: int,
++    on_status: Optional[Callable[[bool], None]] = None,
++):
++    """Connect to NINA CPX TCP server and yield payloads for CPX_F_APP packets."""
++    while True:
++        if on_status is not None:
++            on_status(False)
++        print(f"[wifi] Connecting to {host}:{port} ...", flush=True)
++        try:
++            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
++            sock.setsockopt(socket.SOL_TCP, socket.TCP_NODELAY, 1)
++            sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
++            sock.settimeout(5.0)
++            sock.connect((host, port))
++            sock.settimeout(None)
++        except OSError as exc:
++            print(f"[wifi] Connect failed ({exc}); retrying in 2s ...", flush=True)
++            time.sleep(2.0)
++            continue
++
++        if on_status is not None:
++            on_status(True)
++        print(f"[wifi] Connected to {host}:{port}", flush=True)
++        with sock:
++            while True:
++                try:
++                    hdr_bytes = recv_exact(sock, CPX_TCP_HEADER_STRUCT.size)
++                    if hdr_bytes is None:
++                        print("[wifi] Connection closed by AI-deck", flush=True)
++                        break
++
++                    length, b0, b1 = CPX_TCP_HEADER_STRUCT.unpack(hdr_bytes)
++                    if length > CPX_TCP_MAX_PAYLOAD:
++                        print(f"[wifi] Invalid CPX length {length}; reconnecting", flush=True)
++                        break
++
++                    payload = recv_exact(sock, length)
++                    if payload is None:
++                        print("[wifi] Connection closed mid-packet", flush=True)
++                        break
++                except OSError as exc:
++                    print(f"[wifi] Socket error ({exc}); reconnecting", flush=True)
++                    break
++
++                function = b1 & 0x3F
++                version = (b1 >> 6) & 0x03
++                if version != CPX_VERSION:
++                    continue
++                if function == CPX_F_APP and len(payload) == WORLD_INFERENCE_STRUCT.size:
++                    yield payload
++
++
++class WorldKfProcessor:
++    """Stateful packet processor: 48 B -> world transform -> Frontnet KF -> 16 B + 40-col CSV."""
++
++    def __init__(
++        self,
++        send_pose: Callable[[bytes], None],
++        csv_writer: Optional[csv.writer] = None,
++        csv_file=None,
++        kf: Optional[FrontnetKf] = None,
++        hub: Optional[DashboardHub] = None,
++    ) -> None:
++        self.kf = kf if kf is not None else frontnet_kf_default_config()
++        self.send_pose = send_pose
++        self.csv_writer = csv_writer
++        self.csv_file = csv_file
++        self.hub = hub
++        self._last_ts_ms: Optional[int] = None
++        self._last_host_t: Optional[float] = None
++        self._t_sec: float = 0.0
++        self.rx_count: int = 0
++        self.skipped_zero_ts: int = 0
++
++    def handle_payload(self, payload: bytes) -> Optional[Odometry]:
++        now_host_t = time.time()
++        pkt = unpack_world_inference(payload)
++
++        # Ignore packets before the first STM32 !STA arrives (still update UI FPS + raw inf)
++        if pkt.stm32_ts_ms == 0:
++            self.skipped_zero_ts += 1
++            if self.hub is not None:
++                self.hub.record_zero_ts_packet(pkt, self.skipped_zero_ts)
++            if self.skipped_zero_ts == 1 or (self.skipped_zero_ts % 60) == 0:
++                print(
++                    f"[warn] GAP8 Wi-Fi active (skipped {self.skipped_zero_ts} pkts with stm32_ts_ms=0; "
++                    f"inf=({pkt.inf_x:+.2f}, {pkt.inf_y:+.2f}, {pkt.inf_z:+.2f}, {pkt.inf_phi:+.2f})) "
++                    f"— waiting for STM32 !STA over UART1 ...",
++                    flush=True,
++                )
++            return None
++
++        if self._last_ts_ms is None:
++            stm32_dt_ms = 0
++            self._t_sec = pkt.stm32_ts_ms / 1000.0
++        else:
++            stm32_dt_ms = (pkt.stm32_ts_ms - self._last_ts_ms) & 0xFFFFFFFF
++            self._t_sec += stm32_dt_ms / 1000.0
++        self._last_ts_ms = pkt.stm32_ts_ms
++
++        if self._last_host_t is None:
++            host_dt_ms = 0.0
++            fps_inst = 0.0
++        else:
++            host_dt_ms = (now_host_t - self._last_host_t) * 1000.0
++            fps_inst = (1000.0 / host_dt_ms) if host_dt_ms > 0.0 else 0.0
++        self._last_host_t = now_host_t
++
++        subject_pose = compute_subject_pose_in_odom_frame(pkt, self._t_sec)
++        odom = frontnet_kf_update(self.kf, subject_pose)
++
++        self.send_pose(pack_filtered_pose(odom))
++        self.rx_count += 1
++
++        fx = odom.pose.position.x
++        fy = odom.pose.position.y
++        fphi = odom.pose.attitude.yaw
++        tgt_x = fx + DEFAULT_DESIRED_DIST * math.cos(fphi)
++        tgt_y = fy + DEFAULT_DESIRED_DIST * math.sin(fphi)
++
++        if self.hub is not None:
++            self.hub.record_packet(pkt, subject_pose, odom, tgt_x, tgt_y, self.rx_count, self.skipped_zero_ts)
++            stm32_tel = self.hub.read_stm32_telemetry()
++        else:
++            stm32_tel = {
++                "stm32_tx_cnt": 0, "stm32_rx_cnt": 0,
++                "stm32_filt_x": 0.0, "stm32_filt_y": 0.0, "stm32_filt_z": 0.0, "stm32_filt_phi": 0.0,
++                "cmd_vx": 0.0, "cmd_vy": 0.0, "cmd_yaw": 0.0,
++                "fsm_state": 0, "fresh": 0, "vbat": 0.0,
++            }
++
++        if self.csv_writer is not None:
++            self.csv_writer.writerow(
++                (
++                    self.rx_count,
++                    f"{now_host_t:.6f}",
++                    f"{host_dt_ms:.3f}",
++                    f"{fps_inst:.2f}",
++                    pkt.stm32_ts_ms,
++                    stm32_dt_ms,
++                    f"{pkt.drone_x:.4f}",
++                    f"{pkt.drone_y:.4f}",
++                    f"{pkt.drone_z:.4f}",
++                    f"{pkt.drone_yaw:.4f}",
++                    f"{pkt.inf_x:.4f}",
++                    f"{pkt.inf_y:.4f}",
++                    f"{pkt.inf_z:.4f}",
++                    f"{pkt.inf_phi:.4f}",
++                    f"{subject_pose.position.x:.4f}",
++                    f"{subject_pose.position.y:.4f}",
++                    f"{subject_pose.position.z:.4f}",
++                    f"{subject_pose.attitude.yaw:.4f}",
++                    f"{fx:.4f}",
++                    f"{fy:.4f}",
++                    f"{odom.pose.position.z:.4f}",
++                    f"{fphi:.4f}",
++                    f"{odom.twist.linear.x:.4f}",
++                    f"{odom.twist.linear.y:.4f}",
++                    f"{odom.twist.linear.z:.4f}",
++                    f"{odom.twist.angular.yaw:.4f}",
++                    f"{tgt_x:.4f}",
++                    f"{tgt_y:.4f}",
++                    stm32_tel["stm32_tx_cnt"],
++                    stm32_tel["stm32_rx_cnt"],
++                    f"{stm32_tel['stm32_filt_x']:.4f}",
++                    f"{stm32_tel['stm32_filt_y']:.4f}",
++                    f"{stm32_tel['stm32_filt_z']:.4f}",
++                    f"{stm32_tel['stm32_filt_phi']:.4f}",
++                    f"{stm32_tel['cmd_vx']:.4f}",
++                    f"{stm32_tel['cmd_vy']:.4f}",
++                    f"{stm32_tel['cmd_yaw']:.2f}",
++                    stm32_tel["fsm_state"],
++                    stm32_tel["fresh"],
++                    f"{stm32_tel['vbat']:.3f}",
++                )
++            )
++            if self.csv_file is not None:
++                self.csv_file.flush()
++
++        return odom
++
++
++def _start_stm32_telemetry_logs(cf, hub: DashboardHub) -> list:
++    from cflib.crazyflie.log import LogConfig
++
++    toc = cf.log.toc.toc
++    active_logs = []
++
++    def has_var(group: str, name: str) -> bool:
++        return group in toc and name in toc[group]
++
++    # Block 1 (10 Hz, <= 22 B): FSM state, freshness, active/computed velocity commands, battery
++    lc_ctrl = LogConfig(name="kf_ctrl", period_in_ms=100)
++    ctrl_vars = (
++        ("kfWorld", "state"),
++        ("kfWorld", "fresh"),
++        ("kfWorld", "vx"),
++        ("kfWorld", "vy"),
++        ("kfWorld", "yawCmd"),
++        ("kfWorld", "zTgt"),
++        ("pm", "vbat"),
++    )
++    added_ctrl = 0
++    for grp, name in ctrl_vars:
++        if has_var(grp, name):
++            lc_ctrl.add_variable(f"{grp}.{name}")
++            added_ctrl += 1
++    if added_ctrl > 0:
++        def on_ctrl(_ts, data, _conf):
++            updates = {}
++            if "kfWorld.state" in data:
++                updates["fsm_state"] = int(data["kfWorld.state"])
++            if "kfWorld.fresh" in data:
++                updates["fresh"] = int(data["kfWorld.fresh"])
++            if "kfWorld.vx" in data:
++                updates["cmd_vx"] = float(data["kfWorld.vx"])
++            if "kfWorld.vy" in data:
++                updates["cmd_vy"] = float(data["kfWorld.vy"])
++            if "kfWorld.yawCmd" in data:
++                updates["cmd_yaw"] = float(data["kfWorld.yawCmd"])
++            if "kfWorld.zTgt" in data:
++                updates["cmd_ztgt"] = float(data["kfWorld.zTgt"])
++            if "pm.vbat" in data:
++                updates["vbat"] = float(data["pm.vbat"])
++            if updates:
++                hub.update_fields(**updates)
++
++        lc_ctrl.data_received_cb.add_callback(on_ctrl)
++        cf.log.add_config(lc_ctrl)
++        lc_ctrl.start()
++        active_logs.append(lc_ctrl)
++
++    # Block 2 (5 Hz, <= 24 B): counters + STM32 drone pose fallback when Wi-Fi idle
++    lc_cnt = LogConfig(name="kf_cnt", period_in_ms=200)
++    cnt_vars = (
++        ("kfWorld", "rxCnt"),
++        ("kfWorld", "txCnt"),
++        ("stateEstimate", "x"),
++        ("stateEstimate", "y"),
++        ("stateEstimate", "z"),
++        ("stateEstimate", "yaw"),
++    )
++    added_cnt = 0
++    for grp, name in cnt_vars:
++        if has_var(grp, name):
++            lc_cnt.add_variable(f"{grp}.{name}")
++            added_cnt += 1
++    if added_cnt > 0:
++        def on_cnt(_ts, data, _conf):
++            updates = {}
++            if "kfWorld.rxCnt" in data:
++                updates["stm32_rx_cnt"] = int(data["kfWorld.rxCnt"])
++            if "kfWorld.txCnt" in data:
++                updates["stm32_tx_cnt"] = int(data["kfWorld.txCnt"])
++            if not hub.snap.wifi_connected:
++                if "stateEstimate.x" in data:
++                    updates["drone_x"] = float(data["stateEstimate.x"])
++                if "stateEstimate.y" in data:
++                    updates["drone_y"] = float(data["stateEstimate.y"])
++                if "stateEstimate.z" in data:
++                    updates["drone_z"] = float(data["stateEstimate.z"])
++                if "stateEstimate.yaw" in data:
++                    updates["drone_yaw"] = math.radians(float(data["stateEstimate.yaw"]))
++            if updates:
++                hub.update_fields(**updates)
++
++        lc_cnt.data_received_cb.add_callback(on_cnt)
++        cf.log.add_config(lc_cnt)
++        lc_cnt.start()
++        active_logs.append(lc_cnt)
++
++    # Block 3 (5 Hz, 16 B): STM32 round-trip echo of received filtered world pose
++    lc_echo = LogConfig(name="kf_echo", period_in_ms=200)
++    echo_vars = (
++        ("kfWorld", "x"),
++        ("kfWorld", "y"),
++        ("kfWorld", "z"),
++        ("kfWorld", "phi"),
++    )
++    added_echo = 0
++    for grp, name in echo_vars:
++        if has_var(grp, name):
++            lc_echo.add_variable(f"{grp}.{name}")
++            added_echo += 1
++    if added_echo > 0:
++        def on_echo(_ts, data, _conf):
++            updates = {}
++            if "kfWorld.x" in data:
++                updates["stm32_filt_x"] = float(data["kfWorld.x"])
++            if "kfWorld.y" in data:
++                updates["stm32_filt_y"] = float(data["kfWorld.y"])
++            if "kfWorld.z" in data:
++                updates["stm32_filt_z"] = float(data["kfWorld.z"])
++            if "kfWorld.phi" in data:
++                updates["stm32_filt_phi"] = float(data["kfWorld.phi"])
++            if updates:
++                hub.update_fields(**updates)
++
++        lc_echo.data_received_cb.add_callback(on_echo)
++        cf.log.add_config(lc_echo)
++        lc_echo.start()
++        active_logs.append(lc_echo)
++
++    return active_logs
++
++
++def default_log_path() -> str:
++    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
++    return f"server/logs/kf_world_{stamp}.csv"
++
++
++def parse_args(argv: list[str]) -> argparse.Namespace:
++    parser = argparse.ArgumentParser(
++        description="Frontnet world-frame Kalman filter server + local web dashboard"
++    )
++    parser.add_argument("--host", default=DEFAULT_HOST, help=f"AI-deck IP or hostname (default: {DEFAULT_HOST})")
++    parser.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"AI-deck CPX TCP port (default: {DEFAULT_PORT})")
++    parser.add_argument("--uri", default=DEFAULT_URI, help=f"Crazyradio URI (default: {DEFAULT_URI})")
++    parser.add_argument("--log", default=None, help="CSV output path (default: auto-timestamped under server/logs/)")
++    parser.add_argument("--ui-port", type=int, default=DEFAULT_UI_PORT, help=f"Dashboard HTTP port (default: {DEFAULT_UI_PORT})")
++    return parser.parse_args(argv)
++
++
++class CrazyradioBridge:
++    """Auto-reconnecting Crazyradio PA owner for AppChannel TX, params, and STM32 logs."""
++
++    def __init__(self, uri: str, hub: DashboardHub) -> None:
++        from cflib.crazyflie import Crazyflie
++
++        cache_dir = Path("/tmp/cflib_cache")
++        cache_dir.mkdir(parents=True, exist_ok=True)
++
++        self.uri = uri
++        self.hub = hub
++        self.cf = Crazyflie(rw_cache=str(cache_dir))
++        self._lock = threading.Lock()
++        self._connected = False
++        self._active_logs: list = []
++        self._stop_event = threading.Event()
++        self._need_reconnect = threading.Event()
++        self._need_reconnect.set()
++
++        self.cf.connected.add_callback(self._on_connected)
++        self.cf.connection_failed.add_callback(self._on_connection_failed)
++        self.cf.connection_lost.add_callback(self._on_connection_lost)
++        self.cf.disconnected.add_callback(self._on_disconnected)
++
++        self.hub._set_fly_cb = self.set_fly
++        self.hub._set_tracking_cb = self.set_tracking
++        self.hub._estop_cb = self.estop
++
++        self._thread = threading.Thread(target=self._reconnect_loop, daemon=True)
++
++    def start(self) -> None:
++        self._thread.start()
++
++    def _on_connected(self, link_uri: str) -> None:
++        try:
++            logs = _start_stm32_telemetry_logs(self.cf, self.hub)
++        except Exception as exc:
++            print(f"[radio] Warning starting telemetry logs: {exc}", flush=True)
++            logs = []
++        with self._lock:
++            self._active_logs = logs
++            self._connected = True
++        self.hub.update_fields(radio_connected=True)
++        print(f"[radio] Connected to {link_uri}", flush=True)
++
++    def _on_connection_failed(self, link_uri: str, msg: str) -> None:
++        with self._lock:
++            self._connected = False
++            self._active_logs = []
++        self.hub.update_fields(radio_connected=False)
++        if not self._stop_event.is_set():
++            first_line = msg.splitlines()[0] if msg else "unknown error"
++            print(f"[radio] Connect failed on {link_uri} ({first_line}); retrying ...", flush=True)
++            self._need_reconnect.set()
++
++    def _on_connection_lost(self, link_uri: str, msg: str) -> None:
++        with self._lock:
++            self._connected = False
++            self._active_logs = []
++        self.hub.update_fields(radio_connected=False)
++        if not self._stop_event.is_set():
++            print(f"[radio] Link lost on {link_uri} ({msg}); auto-reconnecting ...", flush=True)
++            self._need_reconnect.set()
++
++    def _on_disconnected(self, _link_uri: str) -> None:
++        with self._lock:
++            self._connected = False
++            self._active_logs = []
++        self.hub.update_fields(radio_connected=False)
++        if not self._stop_event.is_set():
++            self._need_reconnect.set()
++
++    def _reconnect_loop(self) -> None:
++        first_attempt = True
++        while not self._stop_event.is_set():
++            self._need_reconnect.wait(timeout=0.5)
++            if self._stop_event.is_set():
++                break
++            if not self._need_reconnect.is_set():
++                continue
++            if not first_attempt:
++                if self._stop_event.wait(timeout=1.5):
++                    break
++            first_attempt = False
++            if self._connected or self.cf.link is not None:
++                continue
++            self._need_reconnect.clear()
++            print(f"[radio] Connecting to {self.uri} ...", flush=True)
++            try:
++                self.cf.open_link(self.uri)
++            except Exception as exc:
++                print(f"[radio] Open link error ({exc}); retrying ...", flush=True)
++                self._need_reconnect.set()
++
++    def send_pose(self, data: bytes) -> None:
++        if self._connected and self.cf.link is not None:
++            try:
++                self.cf.appchannel.send_packet(data)
++            except Exception:
++                pass
++
++    def set_fly(self, enable: bool) -> None:
++        if not self._connected or self.cf.link is None:
++            raise RuntimeError("Radio not connected")
++        if not enable:
++            try:
++                self.cf.param.set_value("frontnet.enable_control", "0")
++            except Exception:
++                pass
++        self.cf.param.set_value("kfWorld.fly", "1" if enable else "0")
++
++    def set_tracking(self, enable: bool) -> None:
++        if not self._connected or self.cf.link is None:
++            raise RuntimeError("Radio not connected")
++        self.cf.param.set_value("frontnet.enable_control", "1" if enable else "0")
++
++    def estop(self) -> None:
++        if self.cf.link is None:
++            raise RuntimeError("Radio not connected")
++        for pname, pval in (("kfWorld.fly", "0"), ("frontnet.enable_control", "0"), ("kfWorld.estop", "1")):
++            try:
++                self.cf.param.set_value(pname, pval)
++            except Exception:
++                pass
++        try:
++            self.cf.commander.send_stop_setpoint()
++        except Exception:
++            pass
++
++    def close(self) -> None:
++        self._stop_event.set()
++        self._need_reconnect.set()
++        with self._lock:
++            logs = list(self._active_logs)
++            self._active_logs = []
++        if self._connected and self.cf.link is not None:
++            for pname in ("frontnet.enable_control", "kfWorld.fly"):
++                try:
++                    self.cf.param.set_value(pname, "0")
++                except Exception:
++                    pass
++            for lc in logs:
++                try:
++                    lc.stop()
++                except Exception:
++                    pass
++        try:
++            self.cf.close_link()
++        except Exception:
++            pass
++        self.hub.update_fields(radio_connected=False)
++
++
++def main(argv: list[str]) -> int:
++    args = parse_args(argv)
++
++    import cflib.crtp
++
++    cflib.crtp.init_drivers()
++
++    log_path = Path(args.log if args.log is not None else default_log_path())
++    log_path.parent.mkdir(parents=True, exist_ok=True)
++
++    hub = DashboardHub(uri=args.uri, wifi_host=args.host, wifi_port=args.port)
++    http_server = start_dashboard_server(hub, args.ui_port)
++    print(f"[ui]    Dashboard open at http://127.0.0.1:{args.ui_port}", flush=True)
++    print(f"[log]   Writing full verification CSV to {log_path}", flush=True)
++
++    radio = CrazyradioBridge(uri=args.uri, hub=hub)
++    radio.start()
++
++    recorded_packets = 0
++    with log_path.open("w", newline="", encoding="utf-8") as csv_file:
++        writer = csv.writer(csv_file)
++        writer.writerow(CSV_COLUMNS)
++        csv_file.flush()
++
++        processor = WorldKfProcessor(
++            send_pose=radio.send_pose,
++            csv_writer=writer,
++            csv_file=csv_file,
++            hub=hub,
++        )
++
++        try:
++            for payload in iter_cpx_app_payloads(
++                args.host,
++                args.port,
++                on_status=lambda up: hub.update_fields(wifi_connected=up),
++            ):
++                odom = processor.handle_payload(payload)
++                if odom is not None:
++                    recorded_packets = processor.rx_count
++                    print(
++                        f"[#{processor.rx_count:05d}] "
++                        f"filt=({odom.pose.position.x:+.3f}, {odom.pose.position.y:+.3f}, "
++                        f"{odom.pose.position.z:+.3f}, {odom.pose.attitude.yaw:+.3f}) "
++                        f"vel=({odom.twist.linear.x:+.3f}, {odom.twist.linear.y:+.3f})",
++                        flush=True,
++                    )
++        except KeyboardInterrupt:
++            print(
++                f"\n[server] Stopping after {processor.rx_count} packets "
++                f"(skipped {processor.skipped_zero_ts} zero-timestamp packets).",
++                flush=True,
++            )
++        finally:
++            radio.close()
++            hub.update_fields(radio_connected=False, wifi_connected=False)
++            http_server.shutdown()
++
++    if recorded_packets > 0:
++        write_reports(log_path, print_summary=True)
++    else:
++        print(f"[report] No packets recorded in {log_path}; skipping statistical report.", flush=True)
++
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main(sys.argv[1:]))
+diff --git a/src/gap/examples/pulp-frontnet-world/Makefile b/src/gap/examples/pulp-frontnet-world/Makefile
+new file mode 100644
+index 0000000..785b53a
+--- /dev/null
++++ b/src/gap/examples/pulp-frontnet-world/Makefile
+@@ -0,0 +1,24 @@
++APP = pulp_frontnet_world
++
++APP_CFLAGS  += -I$(CURDIR) -I$(CURDIR)/../../lib
++APP_CFLAGS  += -Werror
++
++APP_CFLAGS  += -g -O2 -fno-indirect-inlining -flto
++APP_LDFLAGS += -g -Wl,--print-memory-usage -flto
++
++APP_SRCS += main.c
++APP_SRCS += ../../lib/camera.c ../../lib/camera/himax.c ../../lib/cluster.c ../../lib/crc32.c ../../lib/debug.c ../../lib/soc.c ../../lib/time.c ../../lib/trace.c ../../lib/queue.c
++APP_SRCS += ../../lib/cpx/cpx.c ../../lib/cpx/cpx_spi.c
++APP_SRCS += ../../lib/uart.c ../../lib/uart_protocol.c
++
++# Reuse Frontnet network sources and weights from ../pulp-frontnet/app
++APP_DIR := $(CURDIR)/../pulp-frontnet/app
++APP_CFLAGS += -I$(APP_DIR)
++APP_CFLAGS += -Wno-error=multichar -Wno-error=int-conversion -Wno-error=implicit-function-declaration
++APP_CFLAGS += -Wno-error=incompatible-pointer-types -Wno-error=discarded-qualifiers -Wno-error=attributes
++
++NETWORK_NAME = frontnet-160x32-bgaug
++NETWORK_DIR = $(APP_DIR)/networks/$(NETWORK_NAME)
++include $(NETWORK_DIR)/network.mk
++
++include $(RULES_DIR)/pmsis_rules.mk
+diff --git a/src/gap/examples/pulp-frontnet-world/config.h b/src/gap/examples/pulp-frontnet-world/config.h
+new file mode 100644
+index 0000000..c7c6ded
+--- /dev/null
++++ b/src/gap/examples/pulp-frontnet-world/config.h
+@@ -0,0 +1,141 @@
++/*
++ * config.h — GAP8 configuration for pulp-frontnet-world.
++ * Based on src/gap/examples/pulp-frontnet/config.h.
++ */
++
++#ifndef __CONFIG_H__
++#define __CONFIG_H__
++
++/************************** GENERAL SETTINGS **************************/
++#define VERBOSE
++
++// Enable debug prints in coroutine.h
++// #define CO_VERBOSE
++
++// Enable debug prints in queue.c
++// #define QUEUE_VERBOSE
++
++// Enable CPX debug prints
++// #define CPX_VERBOSE
++
++// Enable CPX SPI debug prints
++// #define CPX_SPI_VERBOSE
++
++// Disable network debug prints
++#define NETWORK_VERBOSE (0)
++
++/**************************** SOC SETTINGS ****************************/
++#define SOC_VOLTAGE                 (1200)
++#define SOC_FREQ_FC                 (246000000)
++#define SOC_FREQ_CL                 (175000000)
++
++// Target board: 0 = AI-deck, 1 = GAPuino/lab
++#define BOARD                       (0)
++
++/*************************** HIMAX SETTINGS ***************************/
++// Frame resolution selection: 2 = HALF (162x162)
++#define HIMAX_FORMAT                (2)
++
++// Clock mode selection: 0 = MCLK mode
++#define HIMAX_ANA                   (0)
++
++// Himax clock frequency (AI-deck MCLK mode)
++#define HIMAX_FQCY                  (6000000)
++
++// Himax clock dividers: 0 = div /1
++#define HIMAX_SYS_DIV               (0)
++#define HIMAX_REG_DIV               (0)
++
++// Himax image orientation
++#define HIMAX_ORIENTATION           (0x03)
++
++// Himax auto-exposure: 0 = disabled
++#define HIMAX_AE                    (0)
++
++// Himax manual exposure settings
++#define HIMAX_INTEGRATION_MS        (10.0f)
++#define HIMAX_AGAIN                 (0x10)
++#define HIMAX_DGAIN                 (0x0100)
++
++// Himax desired frame rate [Hz]
++#define HIMAX_FRAME_RATE            (30.0f)
++
++/************************** CAMERA SETTINGS ***************************/
++#define CAMERA_BUFFERS              (2)
++
++#if HIMAX_FORMAT == 0 || HIMAX_FORMAT == 1
++#define CAMERA_CROP_TOP             (2)
++#define CAMERA_CROP_LEFT            (2)
++#define CAMERA_CROP_RIGHT           (2)
++#define CAMERA_CROP_BOTTOM          (2)
++#else
++#define CAMERA_CROP_TOP             (1)
++#define CAMERA_CROP_LEFT            (1)
++#define CAMERA_CROP_RIGHT           (1)
++#define CAMERA_CROP_BOTTOM          (1)
++#endif
++
++/**************************** CPX SETTINGS ****************************/
++// Keep unidirectional (GAP8->ESP32 @ 30 MHz); return path uses Crazyradio.
++// #define CPX_SPI_BIDIRECTIONAL
++
++/*************************** GPIO SETTINGS ****************************/
++#define GPIO_LED         PI_GPIO_A2_PAD_14_A2
++#define GPIO_GAP8_RTT    PI_GPIO_A3_PAD_15_B1
++#define GPIO_NINA_RTT    PI_GPIO_A18_PAD_32_A13
++#define GPIO_I2C_SDA     PI_GPIO_A15_PAD_29_B34
++#define GPIO_I2C_SCL     PI_GPIO_A16_PAD_30_D1
++#define GPIO_TIMER0_CH0  PI_GPIO_A17_PAD_31_B11
++#define GPIO_UART_RX     PI_GPIO_A24_PAD_38_B6
++#define GPIO_UART_TX     PI_GPIO_A25_PAD_39_A7
++
++/*************************** HIMAX CHECKS *****************************/
++#if BOARD == 0
++    #if HIMAX_ANA == 0
++        #if SOC_FREQ_FC % HIMAX_FQCY != 0
++            #error Desired HIMAX_FQCY cannot be generated from the current SOC_FREQ_FC
++        #endif
++    #elif HIMAX_ANA == 1
++        #define HIMAX_FQCY    12000000
++        #define HIMAX_SYS_DIV 1
++        #define HIMAX_REG_DIV 1
++    #endif
++#elif BOARD == 1
++    #if HIMAX_ANA == 0
++        #define HIMAX_FQCY    10000000
++    #elif HIMAX_ANA == 1
++        #define HIMAX_FQCY    10000000
++        #define HIMAX_SYS_DIV 1
++        #define HIMAX_REG_DIV 1
++    #endif
++    #undef GPIO_NINA_RTT
++    #undef GPIO_GAP8_RTT
++    #define GPIO_NINA_RTT PI_GPIO_A17_PAD_31_B11
++    #define GPIO_GAP8_RTT PI_GPIO_A4_PAD_16_A44
++#endif
++
++#if HIMAX_FORMAT == 0
++    #define HIMAX_WIDTH   (324)
++    #define HIMAX_HEIGHT  (324)
++#elif HIMAX_FORMAT == 1
++    #define HIMAX_WIDTH   (324)
++    #define HIMAX_HEIGHT  (244)
++#elif HIMAX_FORMAT == 2
++    #define HIMAX_WIDTH   (162)
++    #define HIMAX_HEIGHT  (162)
++#elif HIMAX_FORMAT == 3
++    #define HIMAX_WIDTH   (162)
++    #define HIMAX_HEIGHT  (122)
++#endif
++
++#define HIMAX_BPP  (1)
++
++#define CAMERA_CAPTURE_WIDTH   (HIMAX_WIDTH)
++#define CAMERA_CAPTURE_HEIGHT  (HIMAX_HEIGHT - CAMERA_CROP_BOTTOM)
++#define CAMERA_CAPTURE_BPP     (HIMAX_BPP)
++
++#define CAMERA_CROP_WIDTH      (CAMERA_CAPTURE_WIDTH - CAMERA_CROP_LEFT - CAMERA_CROP_RIGHT)
++#define CAMERA_CROP_HEIGHT     (CAMERA_CAPTURE_HEIGHT - CAMERA_CROP_TOP)
++#define CAMERA_CROP_BPP        (1)
++
++#endif // __CONFIG_H__
+diff --git a/src/gap/examples/pulp-frontnet-world/main.c b/src/gap/examples/pulp-frontnet-world/main.c
+new file mode 100644
+index 0000000..7789336
+--- /dev/null
++++ b/src/gap/examples/pulp-frontnet-world/main.c
+@@ -0,0 +1,178 @@
++/*
++ * main.c — PULP-Frontnet world-frame telemetry app for GAP8 (AI-deck 1.1).
++ *
++ * 1. Receives STM32 !STA (state_msg_t, 32 B) over UART1 and updates latest_state.
++ * 2. Runs onboard INT8 PULP-Frontnet inference on each Himax camera frame (~30 fps).
++ * 3. When inference finishes, packages latest_state (32 B) + raw inference
++ *    (x, y, z, phi, 16 B) into a 48 B CPX_F_APP packet and sends it over
++ *    unidirectional CPX SPI -> NINA ESP32 -> Wi-Fi to the laptop server.
++ */
++
++#include "config.h"
++#include "camera.h"
++#include "cluster.h"
++#include "coroutine.h"
++#include "cpx/cpx.h"
++#include "debug.h"
++#include "soc.h"
++#include "time.h"
++#include "trace.h"
++#include "uart.h"
++#include "uart_protocol.h"
++
++#include "mem.h"
++#include "network.h"
++
++#include <pmsis.h>
++
++#include <stdbool.h>
++#include <stdint.h>
++#include <string.h>
++
++/* 48-byte CPX_F_APP payload sent to Wi-Fi host after each inference */
++typedef struct world_inference_packet_s {
++    state_msg_t state; /* 32 B: latest STM32 !STA state (includes timestamp) */
++    float x;           /*  4 B: raw Frontnet inference x [m]                 */
++    float y;           /*  4 B: raw Frontnet inference y [m]                 */
++    float z;           /*  4 B: raw Frontnet inference z [m]                 */
++    float phi;         /*  4 B: raw Frontnet inference phi [rad]             */
++} __attribute__((packed)) world_inference_packet_t;
++
++_Static_assert(sizeof(state_msg_t) == 32, "state_msg_t must be 32 bytes");
++_Static_assert(sizeof(world_inference_packet_t) == 48, "world_inference_packet_t must be 48 bytes");
++_Static_assert((sizeof(world_inference_packet_t) % 4) == 0, "CPX SPI payload must be 4-byte multiple");
++
++static uart_t uart;
++static uart_protocol_t uart_protocol;
++static camera_t camera;
++static cpx_t cpx;
++static cpx_send_req_t *cpx_req;
++static pi_device_t cluster;
++
++static PI_FC_L1 state_msg_t latest_state;
++
++static void *l2_buffer;
++static size_t l2_buffer_size;
++
++typedef struct inference_args_s {
++    frame_t *camera_frame;
++    pi_task_t *frame_done;
++} inference_args_t;
++
++static PI_FC_L1 co_fn_ctx_t inference_ctx;
++
++CO_FN_DECLARE(inference_task);
++
++CO_FN_BEGIN(camera_callback, frame_t *, camera_frame)
++{
++    static PI_FC_L1 bool camera_started = false;
++    static PI_FC_L1 inference_args_t inference_args;
++    static PI_FC_L1 co_event_t frame_done;
++    static PI_FC_L1 co_event_t inference_done;
++
++    if (camera_started) {
++        // Wait until previous inference + CPX TX has completed before starting a new one
++        while (!co_event_is_done(&inference_done)) {
++            CO_WAIT(&inference_done);
++        }
++    }
++
++    camera_started = true;
++
++    inference_args = (inference_args_t){
++        .camera_frame = camera_frame,
++        .frame_done = co_event_init(&frame_done)
++    };
++    co_fn_push_start(&inference_ctx, inference_task, &inference_args, co_event_init(&inference_done));
++
++    CO_WAIT(&frame_done);
++}
++CO_FN_END()
++
++CO_FN_BEGIN(inference_task, inference_args_t *, inference_args)
++{
++    static PI_FC_L1 frame_t *camera_frame;
++    static PI_FC_L1 pi_task_t *frame_done;
++    static PI_FC_L1 co_event_t network_done;
++    static PI_FC_L1 co_event_t cpx_tx_done;
++    static PI_FC_L1 float network_output[NETWORK_OUTPUT_COUNT];
++
++    camera_frame = inference_args->camera_frame;
++    frame_done = inference_args->frame_done;
++
++    trace_set(TRACE_USER_0, true);
++    network_run_async(camera_frame->buffer, l2_buffer, l2_buffer, l2_buffer_size, 0, &cluster, frame_done, co_event_init(&network_done));
++    CO_WAIT(&network_done);
++
++    network_dequantize_output(l2_buffer, network_output);
++    trace_set(TRACE_USER_0, false);
++
++    // Grab latest STM32 state when inference finishes and package 48 B CPX packet
++    world_inference_packet_t *pkt = (world_inference_packet_t *)cpx_req->payload;
++    pkt->state = latest_state;
++    pkt->x     = network_output[0];
++    pkt->y     = network_output[1];
++    pkt->z     = network_output[2];
++    pkt->phi   = network_output[3];
++
++    cpx_send_req_set_head_length(cpx_req, sizeof(world_inference_packet_t));
++    cpx_send_async(&cpx, cpx_req, co_event_init(&cpx_tx_done));
++    CO_WAIT(&cpx_tx_done);
++}
++CO_FN_END()
++
++CO_FN_BEGIN(uart_callback, uart_msg_t *, message)
++{
++    if (memcmp(message->header, UART_STATE_MSG_HEADER, UART_HEADER_LENGTH) == 0) {
++        latest_state = message->state;
++    }
++}
++CO_FN_END()
++
++static void main_task(void) {
++    soc_init();
++
++    uart_init(&uart);
++    uart_protocol_init(&uart_protocol, &uart, uart_callback);
++
++    camera_init(&camera, camera_callback);
++    camera_init_frames_alloc(&camera);
++
++    cpx_init(&cpx);
++    cpx_req = cpx_send_req_alloc(sizeof(world_inference_packet_t));
++    cpx_req->header = CPX_HEADER_INIT(CPX_T_WIFI_HOST, CPX_F_APP);
++
++    cluster_init(&cluster);
++
++    mem_init();
++    network_init();
++
++    l2_buffer_size = NETWORK_L2_BUFFER_SIZE;
++    l2_buffer = pi_l2_malloc(l2_buffer_size);
++    VERBOSE_PRINT("Network:\t\t\t%s, %dB @ L2, 0x%08x\n", l2_buffer ? "OK" : "Failed", l2_buffer_size, l2_buffer);
++    if (!l2_buffer) {
++        pmsis_exit(-1);
++    }
++
++    memory_dump(&cluster);
++
++    trace_init();
++
++    VERBOSE_PRINT("\n\t *** Initialization done ***\n\n");
++
++    uart_protocol_start(&uart_protocol);
++    camera_start(&camera);
++    cpx_start(&cpx);
++
++    while (true) {
++        pi_yield();
++    }
++
++    pmsis_exit(0);
++}
++
++int main(void) {
++    VERBOSE_PRINT("\n\n\t *** PMSIS Kickoff ***\n\n");
++
++    return pmsis_kickoff((void *)main_task);
++}
+diff --git a/src/gap/lib/uart_protocol.c b/src/gap/lib/uart_protocol.c
+index e426d8f..2a63db4 100644
+--- a/src/gap/lib/uart_protocol.c
++++ b/src/gap/lib/uart_protocol.c
+@@ -34,6 +34,7 @@
+ #include <pmsis.h>
+ 
+ #include <stdbool.h>
++#include <string.h>
+ 
+ CO_FN_BEGIN(uart_protocol_task, uart_protocol_t *, protocol)
+ {
+@@ -75,12 +76,14 @@ CO_FN_BEGIN(uart_protocol_task, uart_protocol_t *, protocol)
+ 
+             discarded_length += 1;
+ 
+-            if ((discarded_length + UART_READ_SIZE) > UART_BUFFER_LENGTH) {
+-                // Give up and start again from the beginning of the buffer
+-                break;
+-            }
+-
+             if ((discarded_length + UART_HEADER_LENGTH) > available_length) {
++                if ((available_length + UART_READ_SIZE) > UART_BUFFER_LENGTH) {
++                    // Slide remaining tail bytes (< UART_HEADER_LENGTH) to buffer[0]
++                    // so split headers across the buffer boundary are never lost.
++                    available_length -= discarded_length;
++                    memmove(protocol->buffer, protocol->buffer + discarded_length, available_length);
++                    discarded_length = 0;
++                }
+                 trace_set(TRACE_UART_PROTO_READ, true);
+                 available_length += uart_read_async(protocol->uart, buffer + available_length, UART_READ_SIZE, co_event_init(&protocol->done_event));
+                 CO_WAIT(&protocol->done_event);
+@@ -94,12 +97,19 @@ CO_FN_BEGIN(uart_protocol_task, uart_protocol_t *, protocol)
+ 
+         trace_set(TRACE_UART_PROTO_RESYNC, false);
+ 
+-        total_length = discarded_length + UART_HEADER_LENGTH + message_length + UART_CHECKSUM_LENGTH;
++        if (discarded_length > 0) {
++            // Compact matched header + already-read bytes to buffer[0] so
++            // uart_msg_t fields (checksum @ +72, recv_timestamp @ +76) never
++            // write past buffer[UART_BUFFER_LENGTH] into done_event/callbacks.
++            available_length -= discarded_length;
++            memmove(protocol->buffer, protocol->buffer + discarded_length, available_length);
++            discarded_length = 0;
++            message = (uart_msg_t *)protocol->buffer;
++        }
++
++        total_length = UART_HEADER_LENGTH + message_length + UART_CHECKSUM_LENGTH;
+ 
+-        if (total_length > UART_BUFFER_LENGTH) {
+-            // Give up and start again from the beginning of the buffer
+-            // FIXME: potentially move the received header to the beginning of the buffer instead of simply 
+-            // dropping a message when discarding too much
++        if (sizeof(uart_msg_t) > UART_BUFFER_LENGTH || total_length > UART_BUFFER_LENGTH) {
+             continue;
+         }
+ 
+diff --git a/src/gap/lib/uart_protocol.h b/src/gap/lib/uart_protocol.h
+index 51cc766..51c6455 100644
+--- a/src/gap/lib/uart_protocol.h
++++ b/src/gap/lib/uart_protocol.h
+@@ -115,7 +115,7 @@ typedef struct uart_protocol_s {
+     uart_t *uart;
+     co_fn_ctx_t protocol_ctx;
+ 
+-    uint8_t buffer[UART_BUFFER_LENGTH];
++    uint8_t buffer[UART_BUFFER_LENGTH] __attribute__((aligned(4)));
+ 
+     co_event_t done_event;
+ 
+diff --git a/src/stm32/examples/app_kalman_world/Kbuild b/src/stm32/examples/app_kalman_world/Kbuild
+new file mode 100644
+index 0000000..9d80433
+--- /dev/null
++++ b/src/stm32/examples/app_kalman_world/Kbuild
+@@ -0,0 +1 @@
++obj-y += src/
+diff --git a/src/stm32/examples/app_kalman_world/Makefile b/src/stm32/examples/app_kalman_world/Makefile
+new file mode 100644
+index 0000000..e9f5304
+--- /dev/null
++++ b/src/stm32/examples/app_kalman_world/Makefile
+@@ -0,0 +1,3 @@
++CRAZYFLIE_BASE := ../..
++OOT_CONFIG := $(PWD)/app-config
++include $(CRAZYFLIE_BASE)/tools/make/oot.mk
+diff --git a/src/stm32/examples/app_kalman_world/app-config b/src/stm32/examples/app_kalman_world/app-config
+new file mode 100644
+index 0000000..1f2e91d
+--- /dev/null
++++ b/src/stm32/examples/app_kalman_world/app-config
+@@ -0,0 +1,3 @@
++CONFIG_APP_ENABLE=y
++CONFIG_APP_PRIORITY=1
++CONFIG_APP_STACKSIZE=512
+diff --git a/src/stm32/examples/app_kalman_world/src/Kbuild b/src/stm32/examples/app_kalman_world/src/Kbuild
+new file mode 100644
+index 0000000..8140f29
+--- /dev/null
++++ b/src/stm32/examples/app_kalman_world/src/Kbuild
+@@ -0,0 +1 @@
++obj-y += kalman_world.o
+diff --git a/src/stm32/examples/app_kalman_world/src/kalman_world.c b/src/stm32/examples/app_kalman_world/src/kalman_world.c
+new file mode 100644
+index 0000000..373e984
+--- /dev/null
++++ b/src/stm32/examples/app_kalman_world/src/kalman_world.c
+@@ -0,0 +1,424 @@
++/*
++ * kalman_world.c — World-frame Frontnet Kalman filter STM32 companion app.
++ *
++ * 1. Sends NanoCockpit-compatible !STA (state_msg_t + CRC32, 40 B) over UART1
++ *    to the AI-deck GAP8 at 50 Hz (115200 bps).
++ * 2. Receives 16 B filtered world pose (x, y, z, phi) from the laptop server
++ *    over Crazyradio CRTP AppChannel.
++ * 3. Two-stage flight FSM:
++ *      - kfWorld.fly (0->1): takeoff & hold locked world point (hoverX, hoverY,
++ *        hoverZ, hoverYaw) in ST_HOVER; (1->0): smooth vertical land.
++ *      - frontnet.enable_control (0->1 while hovering): switch to ST_TRACK
++ *        (Frontnet Option A world-frame target + clamped world velocity,
++ *        velMax = 0.25 m/s, yawMax = 25 deg/s, fixed hoverZ); (1->0): pause
++ *        tracking and hold current point in ST_HOVER.
++ *      - kfWorld.estop (1): immediate motor cut (ST_STOP).
++ */
++
++#include <math.h>
++#include <stdbool.h>
++#include <stdint.h>
++#include <string.h>
++
++#include "FreeRTOS.h"
++#include "task.h"
++
++#include "app.h"
++#include "app_channel.h"
++#include "commander.h"
++#include "crc32.h"
++#include "debug.h"
++#include "log.h"
++#include "param.h"
++#include "uart1.h"
++
++#define DEBUG_MODULE "KFWORLD"
++
++#define LOOP_MS               20      /* 50 Hz */
++#define DT                    (LOOP_MS / 1000.0f)
++#define UART_GAP8_BAUDRATE    115200
++#define UART_STATE_MSG_HEADER "!STA"
++
++#define STALE_MS              750     /* Frontnet FRONTNET_INFERENCE_TIMEOUT */
++#define TAKEOFF_RATE          0.40f   /* m/s */
++#define LAND_RATE             0.40f   /* m/s */
++#define LAND_CUT_Z            0.12f   /* m */
++#define STOP_CYCLES           25      /* 0.5 s */
++
++#define TRACK_PRIORITY        COMMANDER_PRIORITY_EXTRX
++
++#define PI_F                  3.14159265358979323846f
++#define DEG2RAD               (PI_F / 180.0f)
++#define RAD2DEG               (180.0f / PI_F)
++
++/* Matches src/gap/lib/uart_protocol.h :: state_msg_t (32 bytes) */
++typedef struct {
++  uint32_t timestamp; /* STM32 FreeRTOS ticks [ms] */
++  int16_t  x;         /* position [mm]             */
++  int16_t  y;
++  int16_t  z;
++  int16_t  vx;        /* velocity [mm/s]           */
++  int16_t  vy;
++  int16_t  vz;
++  int16_t  ax;        /* acceleration [mm/s^2]     */
++  int16_t  ay;
++  int16_t  az;
++  int32_t  quat;      /* compressed quaternion     */
++  int16_t  rateRoll;  /* angular velocity [mrad/s] */
++  int16_t  ratePitch;
++  int16_t  rateYaw;
++} __attribute__((packed)) state_msg_t;
++
++typedef struct {
++  char        header[4]; /* "!STA" */
++  state_msg_t state;
++  uint32_t    checksum;  /* CRC32 over header + state (36 bytes) */
++} __attribute__((packed)) sta_uart_packet_t;
++
++/* 16-byte filtered world pose received over Crazyradio AppChannel */
++typedef struct {
++  float x;
++  float y;
++  float z;
++  float phi;
++} __attribute__((packed)) filtered_pose_t;
++
++_Static_assert(sizeof(state_msg_t) == 32, "state_msg_t must be 32 bytes");
++_Static_assert(sizeof(sta_uart_packet_t) == 40, "sta_uart_packet_t must be 40 bytes");
++_Static_assert(sizeof(filtered_pose_t) == 16, "filtered_pose_t must be 16 bytes");
++
++/* Placed in 4-byte aligned DMA-reachable SRAM (not task stack / CCM) */
++static sta_uart_packet_t txPacket __attribute__((aligned(4)));
++
++/* Params */
++static uint8_t fly           = 0;      /* kfWorld.fly: 0->1 takeoff & hover, 1->0 land           */
++static uint8_t enableControl = 0;      /* frontnet.enable_control: 0->1 track, 1->0 hover        */
++static uint8_t estop         = 0;      /* kfWorld.estop: 1 -> immediate motor stop               */
++
++static float   hoverZ        = 0.80f;  /* fixed hover altitude [m]                               */
++static float   desiredDist   = 1.50f;  /* standoff distance in front of subject [m]              */
++static float   tauLin        = 1.00f;  /* Frontnet linear time constant eta [s]                  */
++static float   tauAng        = 0.50f;  /* Frontnet yaw time constant rotation_tau [s]            */
++static float   velMax        = 0.25f;  /* horizontal speed clamp [m/s] (same as app_trackmin)    */
++static float   yawMax        = 25.0f;  /* yaw rate clamp [deg/s] (same as app_trackmin)          */
++
++/* Logs */
++static uint8_t  lState   = 0;
++static uint8_t  lFresh   = 0;
++static float    lFiltX   = 0.0f;
++static float    lFiltY   = 0.0f;
++static float    lFiltZ   = 0.0f;
++static float    lFiltPhi = 0.0f;
++static float    lVx      = 0.0f;
++static float    lVy      = 0.0f;
++static float    lYawCmd  = 0.0f;
++static float    lZTgt    = 0.0f;
++static uint32_t lRxCnt   = 0;
++static uint32_t lTxCnt   = 0;
++
++enum { ST_IDLE = 0, ST_TAKEOFF, ST_HOVER, ST_TRACK, ST_LAND, ST_STOP };
++
++static float clampf(float v, float lo, float hi)
++{
++  return v < lo ? lo : (v > hi ? hi : v);
++}
++
++static float normalizeAngle(float alpha)
++{
++  alpha = fmodf(alpha, 2.0f * PI_F);
++  if (alpha > PI_F) {
++    alpha -= 2.0f * PI_F;
++  } else if (alpha < -PI_F) {
++    alpha += 2.0f * PI_F;
++  }
++  return alpha;
++}
++
++static void sendHoverSetpoint(float xAbs, float yAbs, float zAbs, float yawDeg)
++{
++  setpoint_t sp;
++  memset(&sp, 0, sizeof(sp));
++
++  sp.mode.x   = modeAbs; sp.position.x   = xAbs;
++  sp.mode.y   = modeAbs; sp.position.y   = yAbs;
++  sp.mode.z   = modeAbs; sp.position.z   = zAbs;
++  sp.mode.yaw = modeAbs; sp.attitude.yaw = yawDeg;
++
++  commanderSetSetpoint(&sp, TRACK_PRIORITY);
++}
++
++static void sendWorldSetpoint(float vx, float vy, float yawRateDps, float zAbs)
++{
++  setpoint_t sp;
++  memset(&sp, 0, sizeof(sp));
++
++  sp.velocity_body = false;               /* world (cf/odom) frame */
++  sp.mode.x   = modeVelocity; sp.velocity.x       = vx;
++  sp.mode.y   = modeVelocity; sp.velocity.y       = vy;
++  sp.mode.z   = modeAbs;      sp.position.z       = zAbs;
++  sp.mode.yaw = modeVelocity; sp.attitudeRate.yaw = yawRateDps;
++
++  commanderSetSetpoint(&sp, TRACK_PRIORITY);
++}
++
++static void sendStop(void)
++{
++  setpoint_t sp;
++  memset(&sp, 0, sizeof(sp));
++  commanderSetSetpoint(&sp, TRACK_PRIORITY);
++}
++
++void appMain(void)
++{
++  DEBUG_PRINT("kfWorld: 50Hz !STA TX + 16B AppChannel RX + hover-first Frontnet ctrl\n");
++
++  if (!uart1Test()) {
++    uart1Init(UART_GAP8_BAUDRATE);
++  }
++
++  const logVarId_t idX         = logGetVarId("stateEstimateZ", "x");
++  const logVarId_t idY         = logGetVarId("stateEstimateZ", "y");
++  const logVarId_t idZ         = logGetVarId("stateEstimateZ", "z");
++  const logVarId_t idVx        = logGetVarId("stateEstimateZ", "vx");
++  const logVarId_t idVy        = logGetVarId("stateEstimateZ", "vy");
++  const logVarId_t idVz        = logGetVarId("stateEstimateZ", "vz");
++  const logVarId_t idAx        = logGetVarId("stateEstimateZ", "ax");
++  const logVarId_t idAy        = logGetVarId("stateEstimateZ", "ay");
++  const logVarId_t idAz        = logGetVarId("stateEstimateZ", "az");
++  const logVarId_t idQuat      = logGetVarId("stateEstimateZ", "quat");
++  const logVarId_t idRateRoll  = logGetVarId("stateEstimateZ", "rateRoll");
++  const logVarId_t idRatePitch = logGetVarId("stateEstimateZ", "ratePitch");
++  const logVarId_t idRateYaw   = logGetVarId("stateEstimateZ", "rateYaw");
++
++  const logVarId_t idEstX      = logGetVarId("stateEstimate", "x");
++  const logVarId_t idEstY      = logGetVarId("stateEstimate", "y");
++  const logVarId_t idEstZ      = logGetVarId("stateEstimate", "z");
++  const logVarId_t idEstYaw    = logGetVarId("stateEstimate", "yaw");
++
++  memcpy(txPacket.header, UART_STATE_MSG_HEADER, sizeof(txPacket.header));
++
++  uint8_t  rxBuf[APPCHANNEL_MTU];
++  bool     hasRx     = false;
++  uint32_t rxTick    = 0;
++  float    hoverX    = 0.0f;
++  float    hoverY    = 0.0f;
++  float    hoverYaw  = 0.0f;
++  float    zTgt      = 0.0f;
++  int      state     = ST_IDLE;
++  int      stopCount = 0;
++
++  TickType_t wake = xTaskGetTickCount();
++
++  while (1) {
++    vTaskDelayUntil(&wake, M2T(LOOP_MS));
++    const uint32_t now = (uint32_t)xTaskGetTickCount();
++
++    /* ---- 1. Forward STM32 !STA to GAP8 over UART1 at 50 Hz ---- */
++    taskENTER_CRITICAL();
++    txPacket.state.timestamp = now;
++    txPacket.state.x         = (int16_t)logGetInt(idX);
++    txPacket.state.y         = (int16_t)logGetInt(idY);
++    txPacket.state.z         = (int16_t)logGetInt(idZ);
++    txPacket.state.vx        = (int16_t)logGetInt(idVx);
++    txPacket.state.vy        = (int16_t)logGetInt(idVy);
++    txPacket.state.vz        = (int16_t)logGetInt(idVz);
++    txPacket.state.ax        = (int16_t)logGetInt(idAx);
++    txPacket.state.ay        = (int16_t)logGetInt(idAy);
++    txPacket.state.az        = (int16_t)logGetInt(idAz);
++    txPacket.state.quat      = (int32_t)logGetUint(idQuat);
++    txPacket.state.rateRoll  = (int16_t)logGetInt(idRateRoll);
++    txPacket.state.ratePitch = (int16_t)logGetInt(idRatePitch);
++    txPacket.state.rateYaw   = (int16_t)logGetInt(idRateYaw);
++    taskEXIT_CRITICAL();
++
++    txPacket.checksum = crc32CalculateBuffer(
++      &txPacket,
++      sizeof(txPacket.header) + sizeof(txPacket.state)
++    );
++
++    uart1SendDmaIfAvailable(sizeof(txPacket), (uint8_t *)&txPacket);
++    lTxCnt++;
++
++    /* ---- 2. Drain 16 B filtered world pose packets over AppChannel ---- */
++    size_t rxLen;
++    while ((rxLen = appchannelReceiveDataPacket(rxBuf, sizeof(rxBuf), 0)) > 0) {
++      if (rxLen == sizeof(filtered_pose_t)) {
++        filtered_pose_t pose;
++        memcpy(&pose, rxBuf, sizeof(pose));
++        lFiltX   = pose.x;
++        lFiltY   = pose.y;
++        lFiltZ   = pose.z;
++        lFiltPhi = pose.phi;
++        rxTick   = now;
++        hasRx    = true;
++        lRxCnt++;
++      }
++    }
++
++    const bool fresh = hasRx && ((now - rxTick) < M2T(STALE_MS));
++    lFresh = fresh ? 1 : 0;
++
++    /* ---- 3. Frontnet world-frame target + velocity control (Option A) ---- */
++    const float droneX      = logGetFloat(idEstX);
++    const float droneY      = logGetFloat(idEstY);
++    const float droneZ      = logGetFloat(idEstZ);
++    const float droneYawDeg = logGetFloat(idEstYaw);
++    const float droneYawRad = droneYawDeg * DEG2RAD;
++
++    float vx = 0.0f, vy = 0.0f, yawCmd = 0.0f;
++    if (fresh) {
++      const float xTgt = lFiltX + desiredDist * cosf(lFiltPhi);
++      const float yTgt = lFiltY + desiredDist * sinf(lFiltPhi);
++
++      const float invTauLin = 1.0f / fmaxf(tauLin, 0.05f);
++      vx = (xTgt - droneX) * invTauLin;
++      vy = (yTgt - droneY) * invTauLin;
++
++      const float speed = sqrtf(vx * vx + vy * vy);
++      if (speed > velMax && speed > 1e-6f) {
++        const float scale = velMax / speed;
++        vx *= scale;
++        vy *= scale;
++      }
++
++      const float dxSub = lFiltX - droneX;
++      const float dySub = lFiltY - droneY;
++      if ((dxSub * dxSub + dySub * dySub) > 0.01f) {
++        const float yawTgt = atan2f(dySub, dxSub);
++        const float yawErr = normalizeAngle(yawTgt - droneYawRad);
++        const float yawRateDps = (yawErr / fmaxf(tauAng, 0.05f)) * RAD2DEG;
++        yawCmd = clampf(yawRateDps, -yawMax, yawMax);
++      }
++    }
++
++    /* ---- 4. Two-stage Flight FSM: Takeoff -> Hover-at-point -> Track -> Land ---- */
++    if (estop) {
++      fly = 0;
++      enableControl = 0;
++      estop = 0;
++      stopCount = STOP_CYCLES;
++      state = ST_STOP;
++    }
++
++    float cmdVx = 0.0f, cmdVy = 0.0f, cmdYaw = 0.0f;
++
++    switch (state) {
++      case ST_IDLE:
++        enableControl = 0; /* cannot arm tracking while grounded */
++        if (fly) {
++          hoverX   = droneX;
++          hoverY   = droneY;
++          hoverYaw = droneYawDeg;
++          zTgt     = droneZ;
++          state    = ST_TAKEOFF;
++        }
++        break;
++
++      case ST_TAKEOFF:
++        zTgt += TAKEOFF_RATE * DT;
++        if (zTgt >= hoverZ) {
++          zTgt = hoverZ;
++          state = ST_HOVER;
++        }
++        sendHoverSetpoint(hoverX, hoverY, zTgt, hoverYaw);
++        if (!fly) {
++          enableControl = 0;
++          state = ST_LAND;
++        }
++        break;
++
++      case ST_HOVER:
++        zTgt = hoverZ;
++        if (!fly) {
++          enableControl = 0;
++          state = ST_LAND;
++          sendHoverSetpoint(hoverX, hoverY, zTgt, hoverYaw);
++        } else if (enableControl) {
++          state = ST_TRACK;
++          sendHoverSetpoint(hoverX, hoverY, zTgt, hoverYaw);
++        } else {
++          sendHoverSetpoint(hoverX, hoverY, zTgt, hoverYaw);
++        }
++        break;
++
++      case ST_TRACK:
++        zTgt = hoverZ; /* fixed hover altitude; filt_z ignored */
++        if (!fly) {
++          hoverX        = droneX;
++          hoverY        = droneY;
++          hoverYaw      = droneYawDeg;
++          enableControl = 0;
++          state         = ST_LAND;
++          sendHoverSetpoint(hoverX, hoverY, zTgt, hoverYaw);
++        } else if (!enableControl) {
++          hoverX   = droneX;
++          hoverY   = droneY;
++          hoverYaw = droneYawDeg;
++          state    = ST_HOVER;
++          sendHoverSetpoint(hoverX, hoverY, zTgt, hoverYaw);
++        } else {
++          cmdVx  = fresh ? vx : 0.0f;
++          cmdVy  = fresh ? vy : 0.0f;
++          cmdYaw = fresh ? yawCmd : 0.0f;
++          sendWorldSetpoint(cmdVx, cmdVy, cmdYaw, zTgt);
++        }
++        break;
++
++      case ST_LAND:
++        enableControl = 0;
++        zTgt -= LAND_RATE * DT;
++        sendHoverSetpoint(hoverX, hoverY, zTgt > 0.0f ? zTgt : 0.0f, hoverYaw);
++        if (zTgt <= LAND_CUT_Z) {
++          stopCount = STOP_CYCLES;
++          state = ST_STOP;
++        }
++        break;
++
++      case ST_STOP:
++        sendStop();
++        if (--stopCount <= 0) {
++          fly = 0;
++          enableControl = 0;
++          state = ST_IDLE;
++        }
++        break;
++    }
++
++    lState  = (uint8_t)state;
++    /* Log computed clamped world commands even in ST_IDLE for grounded verification */
++    lVx     = fresh ? vx : 0.0f;
++    lVy     = fresh ? vy : 0.0f;
++    lYawCmd = fresh ? yawCmd : 0.0f;
++    lZTgt   = (state == ST_IDLE) ? hoverZ : zTgt;
++  }
++}
++
++PARAM_GROUP_START(frontnet)
++PARAM_ADD(PARAM_UINT8, enable_control, &enableControl)
++PARAM_GROUP_STOP(frontnet)
++
++PARAM_GROUP_START(kfWorld)
++PARAM_ADD(PARAM_UINT8, fly,         &fly)
++PARAM_ADD(PARAM_UINT8, estop,       &estop)
++PARAM_ADD(PARAM_FLOAT, hoverZ,      &hoverZ)
++PARAM_ADD(PARAM_FLOAT, desiredDist, &desiredDist)
++PARAM_ADD(PARAM_FLOAT, tauLin,      &tauLin)
++PARAM_ADD(PARAM_FLOAT, tauAng,      &tauAng)
++PARAM_ADD(PARAM_FLOAT, velMax,      &velMax)
++PARAM_ADD(PARAM_FLOAT, yawMax,      &yawMax)
++PARAM_GROUP_STOP(kfWorld)
++
++LOG_GROUP_START(kfWorld)
++LOG_ADD(LOG_UINT8,  state,  &lState)
++LOG_ADD(LOG_UINT8,  fresh,  &lFresh)
++LOG_ADD(LOG_FLOAT,  x,      &lFiltX)
++LOG_ADD(LOG_FLOAT,  y,      &lFiltY)
++LOG_ADD(LOG_FLOAT,  z,      &lFiltZ)
++LOG_ADD(LOG_FLOAT,  phi,    &lFiltPhi)
++LOG_ADD(LOG_FLOAT,  vx,     &lVx)
++LOG_ADD(LOG_FLOAT,  vy,     &lVy)
++LOG_ADD(LOG_FLOAT,  yawCmd, &lYawCmd)
++LOG_ADD(LOG_FLOAT,  zTgt,   &lZTgt)
++LOG_ADD(LOG_UINT32, rxCnt,  &lRxCnt)
++LOG_ADD(LOG_UINT32, txCnt,  &lTxCnt)
++LOG_GROUP_STOP(kfWorld)
+diff --git a/src/stm32/src/deck/drivers/src/aideck.c b/src/stm32/src/deck/drivers/src/aideck.c
+index 35e64f3..29a7aba 100644
+--- a/src/stm32/src/deck/drivers/src/aideck.c
++++ b/src/stm32/src/deck/drivers/src/aideck.c
+@@ -323,6 +323,12 @@ static void aideckInit(DeckInfo *info)
+   pinMode(DECK_GPIO_IO4, OUTPUT);
+   digitalWrite(DECK_GPIO_IO4, LOW);
+ 
++  // Drive STM32 TX1 (PC10 -> GAP8 UART_RX) idle-HIGH at 115200 before releasing
++  // GAP8 reset so slow multi-deck init (e.g. Flow deck v2) never leaves TX1 floating.
++  if (!uart1Test()) {
++    uart1Init(115200);
++  }
++
+   cpxUARTTransportInit();
+   cpxInternalRouterInit();
+   cpxExternalRouterInit();
+diff --git a/tools/flash_stm32.py b/tools/flash_stm32.py
+index 888e170..bcd43e4 100644
+--- a/tools/flash_stm32.py
++++ b/tools/flash_stm32.py
+@@ -5,7 +5,7 @@ bl = Bootloader()
+ try:
+     if not bl.start_bootloader(warm_boot=False):
+         print("Not in bootloader."); sys.exit(1)
+-    bl.flash(sys.argv[1], targets=[Target('cf2','stm32','fw',[],[])])
++    bl.flash(sys.argv[1], targets=[Target('cf2', 'stm32', 'fw')])
+     bl.reset_to_firmware(); print("DONE.")
+ finally:
+     bl.close()

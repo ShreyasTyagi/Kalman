@@ -2,10 +2,12 @@
 
 - **Number**: `004`
 - **Side**: `both`
-- **Status**: `active`
+- **Status**: `archived`
 - **Previous Attempt**: `003_world_frame_kf_pipeline`
 - **Created**: `2026-12-04T22:50:42+05:30`
+- **Ended**: `2026-12-08T15:34:43+05:30`
 - **Base Commit**: `15f99d0`
+- **End Commit**: `04d25fa`
 
 ## Goal
 Ultra-minimal STM32 + GAP8 reversed 24B Frontnet UART packet (ts, x, y, z, yaw) with live tunable TX frequency, radio state-rate verifier, and state-only Wi-Fi echo mode to isolate Flow-deck/STM32 saturation while keeping Drone->Laptop on Wi-Fi and Laptop->Drone on Crazyradio.

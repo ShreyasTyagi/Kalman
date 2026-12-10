@@ -323,6 +323,12 @@ static void aideckInit(DeckInfo *info)
   pinMode(DECK_GPIO_IO4, OUTPUT);
   digitalWrite(DECK_GPIO_IO4, LOW);
 
+  // Drive STM32 TX1 (PC10 -> GAP8 UART_RX) idle-HIGH at 115200 before releasing
+  // GAP8 reset so slow multi-deck init (e.g. Flow deck v2) never leaves TX1 floating.
+  if (!uart1Test()) {
+    uart1Init(115200);
+  }
+
   cpxUARTTransportInit();
   cpxInternalRouterInit();
   cpxExternalRouterInit();

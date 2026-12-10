@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>FrontNet World-Frame KF Dashboard</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --card: #161b22;
+    --border: #30363d;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --ok: #2ea043;
+    --warn: #d29922;
+    --err: #f85149;
+    --accent: #58a6ff;
+    --purple: #bc8cff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 16px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace;
+    background: var(--bg);
+    color: var(--text);
+  }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 16px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    margin-bottom: 16px;
+  }
+  .title { font-size: 18px; font-weight: 700; letter-spacing: 0.3px; }
+  .badges { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .badge {
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    background: #21262d;
+  }
+  .badge.ok { background: rgba(46,160,67,0.18); border-color: var(--ok); color: #3fb950; }
+  .badge.info { background: rgba(88,166,255,0.18); border-color: var(--accent); color: #79c0ff; }
+  .badge.warn { background: rgba(210,153,34,0.18); border-color: var(--warn); color: #e3b341; }
+  .badge.err { background: rgba(248,81,73,0.18); border-color: var(--err); color: #ff7b72; }
+  .grid {
+    display: grid;
+    grid-template-columns: 360px 1fr;
+    gap: 16px;
+  }
+  @media (max-width: 960px) {
+    .grid { grid-template-columns: 1fr; }
+  }
+  .col { display: flex; flex-direction: column; gap: 16px; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px 16px;
+  }
+  .card h2 {
+    margin: 0 0 12px 0;
+    font-size: 13px;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    color: var(--muted);
+  }
+  .controls { display: flex; flex-direction: column; gap: 10px; }
+  button {
+    width: 100%;
+    padding: 13px 16px;
+    font-size: 14px;
+    font-weight: 700;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: opacity 0.15s;
+  }
+  button:hover { opacity: 0.9; }
+  button:disabled { opacity: 0.35; cursor: not-allowed; }
+  .btn-fly { background: var(--accent); color: #0d1117; }
+  .btn-land { background: var(--warn); color: #0d1117; }
+  .btn-track { background: var(--ok); color: #fff; }
+  .btn-pause { background: var(--purple); color: #0d1117; }
+  .btn-estop { background: var(--err); color: #fff; }
+  .kv-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px 14px;
+  }
+  .kv-grid-4 {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px 12px;
+  }
+  .kv { display: flex; flex-direction: column; }
+  .kv .k { font-size: 11px; color: var(--muted); }
+  .kv .v { font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .map-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+  }
+  canvas {
+    width: 100%;
+    max-width: 560px;
+    height: 360px;
+    background: #090d13;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .dot {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    margin-right: 5px;
+    vertical-align: middle;
+  }
+  .msg { font-size: 12px; color: var(--muted); min-height: 16px; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="title">FrontNet World-Frame Kalman Filter Server</div>
+    <div class="badges">
+      <span id="b-radio" class="badge err">Radio: Disconnected</span>
+      <span id="b-wifi" class="badge err">AI-deck Wi-Fi: Disconnected</span>
+      <span id="b-fsm" class="badge">FSM: IDLE</span>
+      <span id="b-fresh" class="badge warn">Pose: Stale</span>
+      <span id="b-vbat" class="badge">Battery: -- V</span>
+      <span id="b-fps" class="badge">0.0 Hz</span>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div class="col">
+      <div class="card">
+        <h2>Connected Drone &amp; Flight Control</h2>
+        <div class="kv-grid" style="margin-bottom: 12px;">
+          <div class="kv"><span class="k">Crazyradio URI</span><span id="v-uri" class="v" style="font-size:13px;">--</span></div>
+          <div class="kv"><span class="k">AI-deck Host</span><span id="v-wifi" class="v" style="font-size:13px;">--</span></div>
+          <div class="kv"><span class="k">STM32 TX (!STA)</span><span id="v-txcnt" class="v">0</span></div>
+          <div class="kv"><span class="k">STM32 RX (16B)</span><span id="v-rxcnt" class="v">0</span></div>
+          <div class="kv"><span class="k">Server Packets</span><span id="v-srvrx" class="v">0</span></div>
+          <div class="kv"><span class="k">Skipped (ts=0)</span><span id="v-skip" class="v">0</span></div>
+        </div>
+        <div class="controls">
+          <button id="btn-fly" class="btn-fly" onclick="toggleFly()">1. TAKEOFF &amp; HOVER</button>
+          <button id="btn-track" class="btn-track" onclick="toggleTracking()" disabled>2. ENABLE TRACKING CONTROL</button>
+          <button id="btn-estop" class="btn-estop" onclick="sendEstop()">EMERGENCY STOP (Cut Motors)</button>
+          <div id="ctrl-msg" class="msg"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Active STM32 Commands (Clamped)</h2>
+        <div class="kv-grid">
+          <div class="kv"><span class="k">World Vx [m/s]</span><span id="v-cmdvx" class="v">+0.000</span></div>
+          <div class="kv"><span class="k">World Vy [m/s]</span><span id="v-cmdvy" class="v">+0.000</span></div>
+          <div class="kv"><span class="k">Yaw Rate [deg/s]</span><span id="v-cmdyaw" class="v">+0.0</span></div>
+          <div class="kv"><span class="k">Target Z [m]</span><span id="v-cmdz" class="v">+0.000</span></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Drone World State (STM32)</h2>
+        <div class="kv-grid">
+          <div class="kv"><span class="k">X [m]</span><span id="v-dx" class="v">+0.000</span></div>
+          <div class="kv"><span class="k">Y [m]</span><span id="v-dy" class="v">+0.000</span></div>
+          <div class="kv"><span class="k">Z [m]</span><span id="v-dz" class="v">+0.000</span></div>
+          <div class="kv"><span class="k">Yaw [deg]</span><span id="v-dyaw" class="v">+0.0</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="col">
+      <div class="card">
+        <h2>Top-Down World Frame Map (cf/odom: +X Up, +Y Left)</h2>
+        <div class="map-wrap">
+          <canvas id="map" width="560" height="360"></canvas>
+          <div class="legend">
+            <span><i class="dot" style="background:#58a6ff;"></i>Drone (x, y, yaw)</span>
+            <span><i class="dot" style="background:#d29922;"></i>Raw World Subject</span>
+            <span><i class="dot" style="background:#3fb950;"></i>KF Filtered Subject (&phi;)</span>
+            <span><i class="dot" style="background:#bc8cff;"></i>Target Standoff (1.5 m)</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Subject Pose &amp; Kalman Filter Output</h2>
+        <div class="kv-grid-4" style="margin-bottom: 12px;">
+          <div class="kv"><span class="k">KF X [m]</span><span id="v-fx" class="v">+0.000</span></div>
+          <div class="kv"><span class="k">KF Y [m]</span><span id="v-fy" class="v">+0.000</span></div>
+          <div class="kv"><span class="k">KF Z [m]</span><span id="v-fz" class="v">+0.000</span></div>
+          <div class="kv"><span class="k">KF &phi; [rad]</span><span id="v-fphi" class="v">+0.000</span></div>
+        </div>
+        <div class="kv-grid-4" style="margin-bottom: 12px;">
+          <div class="kv"><span class="k">Raw World X</span><span id="v-rwx" class="v">+0.000</span></div>
+          <div class="kv"><span class="k">Raw World Y</span><span id="v-rwy" class="v">+0.000</span></div>
+          <div class="kv"><span class="k">KF Vx [m/s]</span><span id="v-fvx" class="v">+0.000</span></div>
+          <div class="kv"><span class="k">KF Vy [m/s]</span><span id="v-fvy" class="v">+0.000</span></div>
+        </div>
+        <div class="kv-grid-4" style="margin-bottom: 12px;">
+          <div class="kv"><span class="k">Inf X (body)</span><span id="v-ix" class="v">+0.000</span></div>
+          <div class="kv"><span class="k">Inf Y (body)</span><span id="v-iy" class="v">+0.000</span></div>
+          <div class="kv"><span class="k">Inf Z (body)</span><span id="v-iz" class="v">+0.000</span></div>
+          <div class="kv"><span class="k">Inf &phi; [rad]</span><span id="v-iphi" class="v">+0.000</span></div>
+        </div>
+        <div class="kv-grid-4">
+          <div class="kv"><span class="k">STM32 Echo X</span><span id="v-ex" class="v">+0.000</span></div>
+          <div class="kv"><span class="k">STM32 Echo Y</span><span id="v-ey" class="v">+0.000</span></div>
+          <div class="kv"><span class="k">STM32 Echo Z</span><span id="v-ez" class="v">+0.000</span></div>
+          <div class="kv"><span class="k">STM32 Echo &phi;</span><span id="v-ephi" class="v">+0.000</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+const FSM_NAMES = ["IDLE", "TAKEOFF", "HOVER", "TRACK", "LAND", "STOP"];
+let flyEnabled = false;
+let trackingEnabled = false;
+
+function fmt(v, d = 3) {
+  if (v === null || v === undefined || Number.isNaN(v)) return "--";
+  return (v >= 0 ? "+" : "") + Number(v).toFixed(d);
+}
+
+async function toggleFly() {
+  const next = !flyEnabled;
+  const msg = document.getElementById("ctrl-msg");
+  try {
+    const res = await fetch("/api/fly", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enable: next })
+    });
+    const data = await res.json();
+    msg.textContent = data.ok
+      ? (next ? "Sent kfWorld.fly = 1 (taking off to hover)" : "Sent kfWorld.fly = 0 (landing)")
+      : ("Error: " + (data.error || "failed"));
+  } catch (e) {
+    msg.textContent = "Request failed: " + e;
+  }
+}
+
+async function toggleTracking() {
+  const next = !trackingEnabled;
+  const msg = document.getElementById("ctrl-msg");
+  try {
+    const res = await fetch("/api/tracking", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enable: next })
+    });
+    const data = await res.json();
+    msg.textContent = data.ok
+      ? (next ? "Sent frontnet.enable_control = 1 (tracking active)" : "Sent frontnet.enable_control = 0 (paused -> hover)")
+      : ("Error: " + (data.error || "failed"));
+  } catch (e) {
+    msg.textContent = "Request failed: " + e;
+  }
+}
+
+async function sendEstop() {
+  const msg = document.getElementById("ctrl-msg");
+  try {
+    const res = await fetch("/api/estop", { method: "POST" });
+    const data = await res.json();
+    msg.textContent = data.ok ? "EMERGENCY STOP SENT (motors cut)" : ("E-Stop error: " + (data.error || "failed"));
+  } catch (e) {
+    msg.textContent = "E-Stop request failed: " + e;
+  }
+}
+
+function drawMap(s) {
+  const canvas = document.getElementById("map");
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width, h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  const cx = s.drone_x || 0;
+  const cy = s.drone_y || 0;
+  const scale = 70;
+  const toPx = (wx, wy) => [w / 2 - (wy - cy) * scale, h / 2 - (wx - cx) * scale];
+
+  ctx.strokeStyle = "#1f2630";
+  ctx.lineWidth = 1;
+  const minX = Math.floor(cx - 4), maxX = Math.ceil(cx + 4);
+  const minY = Math.floor(cy - 5), maxY = Math.ceil(cy + 5);
+  for (let gx = minX; gx <= maxX; gx++) {
+    const [, py] = toPx(gx, cy);
+    ctx.beginPath(); ctx.moveTo(0, py); ctx.lineTo(w, py); ctx.stroke();
+  }
+  for (let gy = minY; gy <= maxY; gy++) {
+    const [px] = toPx(cx, gy);
+    ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, h); ctx.stroke();
+  }
+
+  ctx.fillStyle = "#6e7681";
+  ctx.font = "11px monospace";
+  ctx.fillText("+X (fwd)", w / 2 + 6, 14);
+  ctx.fillText("+Y (left)", 8, h / 2 - 6);
+
+  const [dx, dy] = toPx(s.drone_x, s.drone_y);
+
+  if (s.rx_count > 0) {
+    const [rx, ry] = toPx(s.raw_world_x, s.raw_world_y);
+    ctx.fillStyle = "rgba(210, 153, 34, 0.7)";
+    ctx.beginPath(); ctx.arc(rx, ry, 5, 0, Math.PI * 2); ctx.fill();
+
+    const [tx, ty] = toPx(s.tgt_x, s.tgt_y);
+    ctx.strokeStyle = "rgba(188, 140, 255, 0.55)";
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath(); ctx.moveTo(dx, dy); ctx.lineTo(tx, ty); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = "#bc8cff";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(tx - 6, ty); ctx.lineTo(tx + 6, ty);
+    ctx.moveTo(tx, ty - 6); ctx.lineTo(tx, ty + 6);
+    ctx.stroke();
+
+    const [fx, fy] = toPx(s.filt_x, s.filt_y);
+    ctx.fillStyle = "#3fb950";
+    ctx.beginPath(); ctx.arc(fx, fy, 7, 0, Math.PI * 2); ctx.fill();
+    const fhx = fx - Math.sin(s.filt_phi) * 24;
+    const fhy = fy - Math.cos(s.filt_phi) * 24;
+    ctx.strokeStyle = "#3fb950";
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(fx, fy); ctx.lineTo(fhx, fhy); ctx.stroke();
+  }
+
+  const dhx = dx - Math.sin(s.drone_yaw) * 26;
+  const dhy = dy - Math.cos(s.drone_yaw) * 26;
+  ctx.strokeStyle = "#58a6ff";
+  ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.moveTo(dx, dy); ctx.lineTo(dhx, dhy); ctx.stroke();
+  ctx.fillStyle = "#58a6ff";
+  ctx.beginPath(); ctx.arc(dx, dy, 7, 0, Math.PI * 2); ctx.fill();
+}
+
+async function poll() {
+  try {
+    const res = await fetch("/api/state");
+    const s = await res.json();
+
+    const bRadio = document.getElementById("b-radio");
+    bRadio.textContent = s.radio_connected ? "Radio: Connected" : "Radio: Disconnected";
+    bRadio.className = "badge " + (s.radio_connected ? "ok" : "err");
+
+    const bWifi = document.getElementById("b-wifi");
+    bWifi.textContent = s.wifi_connected ? "AI-deck Wi-Fi: Connected" : "AI-deck Wi-Fi: Waiting";
+    bWifi.className = "badge " + (s.wifi_connected ? "ok" : "warn");
+
+    const fsmName = FSM_NAMES[s.fsm_state] || String(s.fsm_state);
+    const bFsm = document.getElementById("b-fsm");
+    bFsm.textContent = "FSM: " + fsmName;
+    bFsm.className = "badge " + (
+      s.fsm_state === 3 ? "ok" :
+      (s.fsm_state === 2 ? "info" : (s.fsm_state === 0 ? "" : "warn"))
+    );
+
+    const bFresh = document.getElementById("b-fresh");
+    bFresh.textContent = s.fresh ? "Pose: Fresh" : "Pose: Stale";
+    bFresh.className = "badge " + (s.fresh ? "ok" : "warn");
+
+    const bVbat = document.getElementById("b-vbat");
+    bVbat.textContent = "Battery: " + (s.vbat > 0 ? s.vbat.toFixed(2) + " V" : "-- V");
+    bVbat.className = "badge " + (s.vbat === 0 ? "" : (s.vbat < 3.5 ? "err" : (s.vbat < 3.7 ? "warn" : "ok")));
+
+    document.getElementById("b-fps").textContent = s.fps.toFixed(1) + " Hz";
+
+    // Sync toggle states with actual STM32 FSM
+    const airborne = (s.fsm_state === 1 || s.fsm_state === 2 || s.fsm_state === 3);
+    flyEnabled = Boolean(s.fly) || airborne;
+    trackingEnabled = (s.fsm_state === 3) || (airborne && Boolean(s.enable_control));
+
+    const btnFly = document.getElementById("btn-fly");
+    btnFly.disabled = !s.radio_connected;
+    if (flyEnabled) {
+      btnFly.textContent = "1. LAND";
+      btnFly.className = "btn-land";
+    } else {
+      btnFly.textContent = "1. TAKEOFF & HOVER";
+      btnFly.className = "btn-fly";
+    }
+
+    const canTrack = s.radio_connected && (s.fsm_state === 2 || s.fsm_state === 3);
+    const btnTrack = document.getElementById("btn-track");
+    btnTrack.disabled = !canTrack;
+    if (trackingEnabled) {
+      btnTrack.textContent = "2. DISABLE TRACKING (HOLD HOVER)";
+      btnTrack.className = "btn-pause";
+    } else {
+      btnTrack.textContent = "2. ENABLE TRACKING CONTROL";
+      btnTrack.className = "btn-track";
+    }
+
+    document.getElementById("btn-estop").disabled = !s.radio_connected;
+
+    document.getElementById("v-uri").textContent = s.uri;
+    document.getElementById("v-wifi").textContent = s.wifi_host + ":" + s.wifi_port;
+    document.getElementById("v-txcnt").textContent = s.stm32_tx_cnt;
+    document.getElementById("v-rxcnt").textContent = s.stm32_rx_cnt;
+    document.getElementById("v-srvrx").textContent = s.rx_count;
+    document.getElementById("v-skip").textContent = s.skipped_zero_ts;
+
+    document.getElementById("v-cmdvx").textContent = fmt(s.cmd_vx);
+    document.getElementById("v-cmdvy").textContent = fmt(s.cmd_vy);
+    document.getElementById("v-cmdyaw").textContent = fmt(s.cmd_yaw, 1);
+    document.getElementById("v-cmdz").textContent = fmt(s.cmd_ztgt);
+
+    document.getElementById("v-dx").textContent = fmt(s.drone_x);
+    document.getElementById("v-dy").textContent = fmt(s.drone_y);
+    document.getElementById("v-dz").textContent = fmt(s.drone_z);
+    document.getElementById("v-dyaw").textContent = fmt(s.drone_yaw * 180 / Math.PI, 1);
+
+    document.getElementById("v-fx").textContent = fmt(s.filt_x);
+    document.getElementById("v-fy").textContent = fmt(s.filt_y);
+    document.getElementById("v-fz").textContent = fmt(s.filt_z);
+    document.getElementById("v-fphi").textContent = fmt(s.filt_phi);
+
+    document.getElementById("v-rwx").textContent = fmt(s.raw_world_x);
+    document.getElementById("v-rwy").textContent = fmt(s.raw_world_y);
+    document.getElementById("v-fvx").textContent = fmt(s.filt_vx);
+    document.getElementById("v-fvy").textContent = fmt(s.filt_vy);
+
+    document.getElementById("v-ix").textContent = fmt(s.inf_x);
+    document.getElementById("v-iy").textContent = fmt(s.inf_y);
+    document.getElementById("v-iz").textContent = fmt(s.inf_z);
+    document.getElementById("v-iphi").textContent = fmt(s.inf_phi);
+
+    document.getElementById("v-ex").textContent = fmt(s.stm32_filt_x);
+    document.getElementById("v-ey").textContent = fmt(s.stm32_filt_y);
+    document.getElementById("v-ez").textContent = fmt(s.stm32_filt_z);
+    document.getElementById("v-ephi").textContent = fmt(s.stm32_filt_phi);
+
+    drawMap(s);
+  } catch (e) {
+    // Server temporarily unavailable
+  }
+}
+
+setInterval(poll, 100);
+poll();
+</script>
+</body>
+</html>

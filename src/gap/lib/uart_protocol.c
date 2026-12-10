@@ -34,6 +34,7 @@
 #include <pmsis.h>
 
 #include <stdbool.h>
+#include <string.h>
 
 CO_FN_BEGIN(uart_protocol_task, uart_protocol_t *, protocol)
 {
@@ -75,12 +76,14 @@ CO_FN_BEGIN(uart_protocol_task, uart_protocol_t *, protocol)
 
             discarded_length += 1;
 
-            if ((discarded_length + UART_READ_SIZE) > UART_BUFFER_LENGTH) {
-                // Give up and start again from the beginning of the buffer
-                break;
-            }
-
             if ((discarded_length + UART_HEADER_LENGTH) > available_length) {
+                if ((available_length + UART_READ_SIZE) > UART_BUFFER_LENGTH) {
+                    // Slide remaining tail bytes (< UART_HEADER_LENGTH) to buffer[0]
+                    // so split headers across the buffer boundary are never lost.
+                    available_length -= discarded_length;
+                    memmove(protocol->buffer, protocol->buffer + discarded_length, available_length);
+                    discarded_length = 0;
+                }
                 trace_set(TRACE_UART_PROTO_READ, true);
                 available_length += uart_read_async(protocol->uart, buffer + available_length, UART_READ_SIZE, co_event_init(&protocol->done_event));
                 CO_WAIT(&protocol->done_event);
@@ -94,12 +97,19 @@ CO_FN_BEGIN(uart_protocol_task, uart_protocol_t *, protocol)
 
         trace_set(TRACE_UART_PROTO_RESYNC, false);
 
-        total_length = discarded_length + UART_HEADER_LENGTH + message_length + UART_CHECKSUM_LENGTH;
+        if (discarded_length > 0) {
+            // Compact matched header + already-read bytes to buffer[0] so
+            // uart_msg_t fields (checksum @ +72, recv_timestamp @ +76) never
+            // write past buffer[UART_BUFFER_LENGTH] into done_event/callbacks.
+            available_length -= discarded_length;
+            memmove(protocol->buffer, protocol->buffer + discarded_length, available_length);
+            discarded_length = 0;
+            message = (uart_msg_t *)protocol->buffer;
+        }
 
-        if (total_length > UART_BUFFER_LENGTH) {
-            // Give up and start again from the beginning of the buffer
-            // FIXME: potentially move the received header to the beginning of the buffer instead of simply 
-            // dropping a message when discarding too much
+        total_length = UART_HEADER_LENGTH + message_length + UART_CHECKSUM_LENGTH;
+
+        if (sizeof(uart_msg_t) > UART_BUFFER_LENGTH || total_length > UART_BUFFER_LENGTH) {
             continue;
         }
 

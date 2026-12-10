@@ -115,7 +115,7 @@ typedef struct uart_protocol_s {
     uart_t *uart;
     co_fn_ctx_t protocol_ctx;
 
-    uint8_t buffer[UART_BUFFER_LENGTH];
+    uint8_t buffer[UART_BUFFER_LENGTH] __attribute__((aligned(4)));
 
     co_event_t done_event;
 

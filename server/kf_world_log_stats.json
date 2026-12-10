@@ -1,0 +1,332 @@
+{
+  "source_csv": "server/kf_world_log.csv",
+  "samples": 381,
+  "duration_s": 12.662294864654541,
+  "throughput": {
+    "avg_fps_hz": 30.010357842852788,
+    "host_dt_ms": {
+      "count": 380,
+      "mean": 33.32182859119616,
+      "std": 9.431366401340897,
+      "min": 0.15211105346679688,
+      "p50": 33.34450721740723,
+      "p95": 38.391458988189704,
+      "p99": 71.36323451995793,
+      "max": 113.44313621520996
+    },
+    "fps_inst": {
+      "count": 380,
+      "mean": 66.05554687042005,
+      "std": 377.0832594940741,
+      "min": 8.814989018841356,
+      "p50": 29.989947027630322,
+      "p95": 39.15725386212248,
+      "p99": 1224.7179831097963,
+      "max": 6574.144200626959
+    },
+    "delayed_frames_gt_50ms": 5,
+    "stm32_dt_ms": {
+      "count": 380,
+      "mean": 33.36842105263158,
+      "std": 9.428024951835438,
+      "min": 20.0,
+      "p50": 40.0,
+      "p95": 40.0,
+      "p99": 40.0,
+      "max": 40.0
+    },
+    "stm32_backward_ts": 0,
+    "stm32_duplicate_ts": 0
+  },
+  "drone_world_state": {
+    "x": {
+      "count": 381,
+      "mean": 0.0,
+      "std": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "span": 0.0,
+      "jitter_rms": 0.0,
+      "allan_white_std": 0.0,
+      "total_variation": 0.0
+    },
+    "y": {
+      "count": 381,
+      "mean": 0.0,
+      "std": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "span": 0.0,
+      "jitter_rms": 0.0,
+      "allan_white_std": 0.0,
+      "total_variation": 0.0
+    },
+    "z": {
+      "count": 381,
+      "mean": 12.389517060367455,
+      "std": 0.07465804745828267,
+      "min": 12.216,
+      "max": 12.574,
+      "span": 0.35800000000000054,
+      "jitter_rms": 0.01676383953005615,
+      "allan_white_std": 0.01185382461042581,
+      "total_variation": 4.987999999999998
+    },
+    "yaw_rad": {
+      "count": 381,
+      "mean": 0.10176042790378617,
+      "std": 0.2848610208252754,
+      "min": -0.0388,
+      "max": 0.9695,
+      "span": 1.0083,
+      "jitter_rms": 0.01694304235403212,
+      "allan_white_std": 0.011980540142466998,
+      "total_variation": 2.1523999999999996
+    }
+  },
+  "axes": {
+    "x": {
+      "body_inference": {
+        "count": 381,
+        "mean": 1.5449469816272965,
+        "std": 0.26309304422294605,
+        "min": 1.2102,
+        "max": 2.779,
+        "span": 1.5688,
+        "jitter_rms": 0.12717832869429324,
+        "allan_white_std": 0.08992865863970642,
+        "total_variation": 30.859100000000005
+      },
+      "unfiltered_world": {
+        "count": 381,
+        "mean": 1.4785152230971128,
+        "std": 0.2940323423479037,
+        "min": 0.7868,
+        "max": 2.7996,
+        "span": 2.0128,
+        "jitter_rms": 0.14135723614490456,
+        "allan_white_std": 0.09995466024785014,
+        "total_variation": 33.09100000000001
+      },
+      "filtered_world": {
+        "count": 381,
+        "mean": 1.478610498687664,
+        "std": 0.2942444225559373,
+        "min": 0.821,
+        "max": 2.4668,
+        "span": 1.6458000000000002,
+        "jitter_rms": 0.0447018135155493,
+        "allan_white_std": 0.03160895546818137,
+        "total_variation": 9.366699999999991
+      },
+      "filtered_velocity": {
+        "count": 381,
+        "mean": -0.008218897637795273,
+        "std": 0.6745529689395025,
+        "min": -2.7014,
+        "max": 2.0037,
+        "span": 4.7051,
+        "jitter_rms": 0.18866378651480867,
+        "allan_white_std": 0.1334054428089523,
+        "total_variation": 40.12730000000004
+      },
+      "residual_raw_minus_filt": {
+        "mean_bias": -9.527559055118343e-05,
+        "std": 0.1225514844709858,
+        "mae": 0.06830314960629924,
+        "rmse": 0.12239058716572791,
+        "max_abs": 0.5489000000000002
+      },
+      "jitter_reduction_pct": 68.37670660897352,
+      "total_variation_reduction_pct": 71.69411622495547
+    },
+    "y": {
+      "body_inference": {
+        "count": 381,
+        "mean": 0.1389753280839895,
+        "std": 0.2071610650276227,
+        "min": -0.7403,
+        "max": 0.936,
+        "span": 1.6763,
+        "jitter_rms": 0.19073529984054644,
+        "allan_white_std": 0.1348702239288998,
+        "total_variation": 27.536099999999998
+      },
+      "unfiltered_world": {
+        "count": 381,
+        "mean": 0.3096047244094488,
+        "std": 0.38771064682547957,
+        "min": -0.568,
+        "max": 1.5394,
+        "span": 2.1074,
+        "jitter_rms": 0.18200592016108774,
+        "allan_white_std": 0.1286976203620025,
+        "total_variation": 26.99870000000001
+      },
+      "filtered_world": {
+        "count": 381,
+        "mean": 0.3095826771653543,
+        "std": 0.3878086817575106,
+        "min": -0.529,
+        "max": 1.4583,
+        "span": 1.9872999999999998,
+        "jitter_rms": 0.04837180072380144,
+        "allan_white_std": 0.034204028310004346,
+        "total_variation": 7.342399999999994
+      },
+      "filtered_velocity": {
+        "count": 381,
+        "mean": -0.002284776902887138,
+        "std": 0.7219749908770096,
+        "min": -3.614,
+        "max": 3.0182,
+        "span": 6.6322,
+        "jitter_rms": 0.19385892001252114,
+        "allan_white_std": 0.1370789569343542,
+        "total_variation": 30.26569999999998
+      },
+      "residual_raw_minus_filt": {
+        "mean_bias": 2.204724409448984e-05,
+        "std": 0.1330265020568532,
+        "mae": 0.05355380577427821,
+        "rmse": 0.13285181372284244,
+        "max_abs": 0.966
+      },
+      "jitter_reduction_pct": 73.42295202211605,
+      "total_variation_reduction_pct": 72.80461651857316
+    },
+    "z": {
+      "body_inference": {
+        "count": 381,
+        "mean": 0.24612860892388452,
+        "std": 0.10023308753735137,
+        "min": -0.0115,
+        "max": 0.3817,
+        "span": 0.3932,
+        "jitter_rms": 0.03688128644005905,
+        "allan_white_std": 0.026079007740649217,
+        "total_variation": 9.547500000000001
+      },
+      "unfiltered_world": {
+        "count": 381,
+        "mean": 12.635645669291339,
+        "std": 0.12020902152582227,
+        "min": 12.3989,
+        "max": 12.8762,
+        "span": 0.4773000000000014,
+        "jitter_rms": 0.038747663087428136,
+        "allan_white_std": 0.027398735324252108,
+        "total_variation": 10.717899999999998
+      },
+      "filtered_world": {
+        "count": 381,
+        "mean": 12.637664829396325,
+        "std": 0.11962397322568652,
+        "min": 12.431,
+        "max": 12.8518,
+        "span": 0.4208000000000016,
+        "jitter_rms": 0.009674006136903255,
+        "allan_white_std": 0.006840555340644567,
+        "total_variation": 2.7904999999999944
+      },
+      "filtered_velocity": {
+        "count": 381,
+        "mean": 0.005682939632545931,
+        "std": 0.1412789029498185,
+        "min": -0.43,
+        "max": 0.4941,
+        "span": 0.9240999999999999,
+        "jitter_rms": 0.028647947478603792,
+        "allan_white_std": 0.020257157929196797,
+        "total_variation": 8.169799999999997
+      },
+      "residual_raw_minus_filt": {
+        "mean_bias": -0.0020191601049869266,
+        "std": 0.04096711614952303,
+        "mae": 0.03261706036745406,
+        "rmse": 0.04096311284769786,
+        "max_abs": 0.12899999999999956
+      },
+      "jitter_reduction_pct": 75.03331719625169,
+      "total_variation_reduction_pct": 73.96411610483402
+    },
+    "phi": {
+      "body_inference": {
+        "count": 381,
+        "mean": -0.3538991340472371,
+        "std": 0.3143182528478425,
+        "min": -0.8935,
+        "max": 0.5871,
+        "span": 1.4806,
+        "jitter_rms": 0.142713314946987,
+        "allan_white_std": 0.10091355276462596,
+        "total_variation": 36.42999999999999
+      },
+      "unfiltered_world": {
+        "count": 381,
+        "mean": 2.8723124986894324,
+        "std": 0.5058864746133279,
+        "min": 2.2674,
+        "max": 4.2911,
+        "span": 2.0237000000000003,
+        "jitter_rms": 0.14352747958052095,
+        "allan_white_std": 0.1014892540980001,
+        "total_variation": 36.81769999999996
+      },
+      "filtered_world": {
+        "count": 381,
+        "mean": 2.86627272080742,
+        "std": 0.5184370489514141,
+        "min": 2.403,
+        "max": 4.2535,
+        "span": 1.8504999999999998,
+        "jitter_rms": 0.028850323814656333,
+        "allan_white_std": 0.020400259608771235,
+        "total_variation": 6.515500000000003
+      },
+      "filtered_velocity": {
+        "count": 381,
+        "mean": 0.026420209973753283,
+        "std": 0.4910578966679548,
+        "min": -1.4079,
+        "max": 1.8792,
+        "span": 3.2870999999999997,
+        "jitter_rms": 0.06932389919789565,
+        "allan_white_std": 0.04901939922112467,
+        "total_variation": 16.583599999999993
+      },
+      "residual_raw_minus_filt": {
+        "mean_bias": 0.000667454068241482,
+        "std": 0.12136061309856286,
+        "mae": 0.07576929133858269,
+        "rmse": 0.12120308037716442,
+        "max_abs": 0.6433999999999997
+      },
+      "jitter_reduction_pct": 79.89909395819154,
+      "total_variation_reduction_pct": 82.30334866110591
+    }
+  },
+  "stm32_roundtrip": null,
+  "checks": [
+    {
+      "name": "Wi-Fi & GAP8 Throughput (~30 Hz)",
+      "status": "PASS",
+      "detail": "30.01 Hz (381 packets over 12.66 s; 5 frames >50 ms)"
+    },
+    {
+      "name": "STM32 !STA Timestamp Continuity",
+      "status": "PASS",
+      "detail": "median dt=40.0 ms, p95=40.0 ms, backward=0, dup=0"
+    },
+    {
+      "name": "Kalman Filter XY Jitter Reduction",
+      "status": "PASS",
+      "detail": "X: +68.4%, Y: +73.4%, Z: +75.0%, Phi: +79.9%"
+    },
+    {
+      "name": "Drone World XY Odometry Active (Flow Deck)",
+      "status": "WARN",
+      "detail": "X span=0.000 m, Y span=0.000 m, Z span=0.358 m, Yaw span=57.8 deg"
+    }
+  ]
+}
